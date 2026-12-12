@@ -30,7 +30,7 @@
     ".next/dev/types/**/*.ts",
     "**/*.mts"
   ],
-  "exclude": ["node_modules", "hardhat.config.ts", "scripts", "artifacts", "cache", "typechain-types"],
+  "exclude": ["node_modules", "hardhat.config.ts", "scripts", "test", "artifacts", "cache", "typechain-types"],
   "ts-node": {
     "compilerOptions": {
       "module": "commonjs",

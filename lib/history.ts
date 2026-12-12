@@ -14,19 +14,21 @@ import {
   LEGACY_DAILY_GM_ADDRESS,
   LEGACY_EURC_VAULT_ADDRESS,
   LEGACY_USDC_VAULT_ADDRESS,
-  NEXIO_SWAP_ADDRESS,
   NLP_DECIMALS,
-  ROUTER_ADDRESS,
   USDC_ERC20_ADDRESS,
   USDC_VAULT_ABI,
   USDC_VAULT_ADDRESS,
   WUSDC_DECIMALS,
-  fetchPairState,
   formatPretty,
   isRpcTransportError,
   resolveAddressToDomain,
   withArcRpc,
 } from "@/lib/contracts";
+import {
+  NEXIO_SCHEDULER_ABI,
+  SCHEDULER_CONTRACT_ADDRESS,
+  isSchedulerAddressConfigured,
+} from "@/lib/scheduler";
 
 export const DEFAULT_HISTORY_WINDOW_BLOCKS = 5_000;
 export const ANALYTICS_MAX_CHUNK_BLOCKS = 5_000;
@@ -66,8 +68,10 @@ export type OnChainHistoryKind =
   | "vault_stake"
   | "vault_withdraw"
   | "nlp_claim"
-  | "lp_add"
-  | "lp_remove"
+  | "schedule_created"
+  | "schedule_funded"
+  | "schedule_executed"
+  | "schedule_cancelled"
   | "gm_checkin"
   | "domain_register"
   | "contact_saved"
@@ -112,9 +116,7 @@ export type StablecoinFlowKind =
   | "receive"
   | "swap"
   | "vault_stake"
-  | "vault_withdraw"
-  | "lp_add"
-  | "lp_remove";
+  | "vault_withdraw";
 
 export type StablecoinFlowEvent = {
   id: string;
@@ -141,6 +143,7 @@ const gmIface = new ethers.Interface(DAILY_GM_ABI);
 const ansIface = new ethers.Interface(ANS_ABI);
 const vaultIface = new ethers.Interface(USDC_VAULT_ABI);
 const addressBookIface = new ethers.Interface(ADDRESS_BOOK_ABI);
+const schedulerIface = new ethers.Interface(NEXIO_SCHEDULER_ABI);
 
 const TRANSFER_TOPIC = ethers.id("Transfer(address,address,uint256)");
 const CHECKED_IN_TOPIC = ethers.id("CheckedIn(address,uint256,uint256)");
@@ -148,6 +151,16 @@ const DOMAIN_REGISTERED_TOPIC = ethers.id("DomainRegistered(string,address)");
 const NLP_CLAIMED_TOPIC = ethers.id("NLPClaimed(address,uint256,uint256,uint256)");
 const CONTACT_SAVED_TOPIC = ethers.id("ContactSaved(address,address,string,string,uint64)");
 const CONTACT_REMOVED_TOPIC = ethers.id("ContactRemoved(address,address,uint64)");
+const SCHEDULE_CREATED_TOPIC = ethers.id(
+  "ScheduleCreated(uint256,address,address,uint256,uint256,uint256,uint64,uint32,uint8,uint8,uint256,string)"
+);
+const SCHEDULE_FUNDED_TOPIC = ethers.id("ScheduleFunded(uint256,address,address,uint256,uint256)");
+const SCHEDULE_EXECUTED_TOPIC = ethers.id(
+  "ScheduleExecuted(uint256,address,address,address,uint32,uint256,uint256,uint64,uint64,uint8)"
+);
+const SCHEDULE_CANCELLED_TOPIC = ethers.id(
+  "ScheduleCancelled(uint256,address,address,uint256,uint64)"
+);
 
 const blockTimestampCache = new Map<number, number>();
 const boundaryBlockCache = new Map<
@@ -372,10 +385,9 @@ export async function fetchOnChainHistory(
   const paddedWallet = ethers.zeroPadValue(checksummedWallet, 32);
   const windowBlocks = Math.max(100, Math.min(25_000, opts?.windowBlocks ?? DEFAULT_HISTORY_WINDOW_BLOCKS));
 
-  const [latestBlock, pairState] = await Promise.all([
-    withArcRpc((provider) => provider.getBlockNumber(), { signal: opts?.signal }),
-    fetchPairState(undefined, EURC_ADDRESS).catch(() => null),
-  ]);
+  const latestBlock = await withArcRpc((provider) => provider.getBlockNumber(), {
+    signal: opts?.signal,
+  });
 
   if (latestBlock <= 0) {
     return {
@@ -398,6 +410,8 @@ export async function fetchOnChainHistory(
   const gmAddresses = uniqueAddresses([DAILY_GM_ADDRESS, LEGACY_DAILY_GM_ADDRESS]);
   const nlpVaultAddresses = uniqueAddresses([USDC_VAULT_ADDRESS, EURC_VAULT_ADDRESS]);
 
+  const schedulerConfigured = isSchedulerAddressConfigured();
+
   const [
     outgoingTokenLogs,
     incomingTokenLogs,
@@ -406,6 +420,10 @@ export async function fetchOnChainHistory(
     nlpLogs,
     contactSavedLogs,
     contactRemovedLogs,
+    scheduleCreatedLogs,
+    scheduleFundedLogs,
+    scheduleExecutedLogs,
+    scheduleCancelledLogs,
   ] = await Promise.all([
     queryLogsAdaptive(
       { address: tokenAddresses, topics: [TRANSFER_TOPIC, paddedWallet] },
@@ -449,6 +467,38 @@ export async function fetchOnChainHistory(
       scannedToBlock,
       opts?.signal
     ).catch(() => [] as ethers.Log[]),
+    schedulerConfigured
+      ? queryLogsAdaptive(
+          { address: SCHEDULER_CONTRACT_ADDRESS, topics: [SCHEDULE_CREATED_TOPIC, null, paddedWallet] },
+          scannedFromBlock,
+          scannedToBlock,
+          opts?.signal
+        ).catch(() => [] as ethers.Log[])
+      : Promise.resolve([] as ethers.Log[]),
+    schedulerConfigured
+      ? queryLogsAdaptive(
+          { address: SCHEDULER_CONTRACT_ADDRESS, topics: [SCHEDULE_FUNDED_TOPIC, null, paddedWallet] },
+          scannedFromBlock,
+          scannedToBlock,
+          opts?.signal
+        ).catch(() => [] as ethers.Log[])
+      : Promise.resolve([] as ethers.Log[]),
+    schedulerConfigured
+      ? queryLogsAdaptive(
+          { address: SCHEDULER_CONTRACT_ADDRESS, topics: [SCHEDULE_EXECUTED_TOPIC, null, paddedWallet] },
+          scannedFromBlock,
+          scannedToBlock,
+          opts?.signal
+        ).catch(() => [] as ethers.Log[])
+      : Promise.resolve([] as ethers.Log[]),
+    schedulerConfigured
+      ? queryLogsAdaptive(
+          { address: SCHEDULER_CONTRACT_ADDRESS, topics: [SCHEDULE_CANCELLED_TOPIC, null, paddedWallet] },
+          scannedFromBlock,
+          scannedToBlock,
+          opts?.signal
+        ).catch(() => [] as ethers.Log[])
+      : Promise.resolve([] as ethers.Log[]),
   ]);
 
   const seenIds = new Set<string>();
@@ -666,6 +716,151 @@ export async function fetchOnChainHistory(
     }
   }
 
+  for (const log of scheduleCreatedLogs) {
+    if (!log.transactionHash) continue;
+    const id = `${log.transactionHash.toLowerCase()}:${log.index}`;
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+    try {
+      const parsed = schedulerIface.parseLog({ topics: [...log.topics], data: log.data });
+      if (!parsed || parsed.name !== "ScheduleCreated") continue;
+      const tokenAddr = ethers.getAddress(String(parsed.args[2]));
+      const tokenMeta = TRACKED_TOKEN_BY_LOWER.get(tokenAddr.toLowerCase());
+      const deposit = BigInt(parsed.args[5]);
+      const schedLabel = String(parsed.args[11] ?? "").trim();
+      const decimals = tokenMeta?.decimals ?? 6;
+      const sym = tokenMeta?.symbol ?? "ERC20";
+      protocolEntries.push({
+        id,
+        txHash: log.transactionHash,
+        logIndex: log.index,
+        blockNumber: log.blockNumber,
+        timestamp: blockTimestampCache.get(log.blockNumber) ?? null,
+        kind: "schedule_created",
+        label: schedLabel ? `Scheduled: ${schedLabel}` : `Created Schedule #${String(parsed.args[0])}`,
+        direction: deposit > 0n ? "out" : "protocol",
+        tokenSymbol: sym,
+        amountRaw: deposit > 0n ? deposit : null,
+        amountExact: deposit > 0n ? ethers.formatUnits(deposit, decimals) : null,
+        amountFormatted: deposit > 0n ? formatPretty(deposit, decimals, 4) : null,
+        decimals: deposit > 0n ? decimals : null,
+        counterparty: SCHEDULER_CONTRACT_ADDRESS,
+        explorerUrl: `${ARC_EXPLORER}/tx/${log.transactionHash}`,
+      });
+    } catch {
+      continue;
+    }
+  }
+
+  for (const log of scheduleFundedLogs) {
+    if (!log.transactionHash) continue;
+    const id = `${log.transactionHash.toLowerCase()}:${log.index}`;
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+    try {
+      const parsed = schedulerIface.parseLog({ topics: [...log.topics], data: log.data });
+      if (!parsed || parsed.name !== "ScheduleFunded") continue;
+      const tokenAddr = ethers.getAddress(String(parsed.args[2]));
+      const tokenMeta = TRACKED_TOKEN_BY_LOWER.get(tokenAddr.toLowerCase());
+      const added = BigInt(parsed.args[3]);
+      const decimals = tokenMeta?.decimals ?? 6;
+      const sym = tokenMeta?.symbol ?? "ERC20";
+      protocolEntries.push({
+        id,
+        txHash: log.transactionHash,
+        logIndex: log.index,
+        blockNumber: log.blockNumber,
+        timestamp: blockTimestampCache.get(log.blockNumber) ?? null,
+        kind: "schedule_funded",
+        label: `Funded Schedule #${String(parsed.args[0])}`,
+        direction: "out",
+        tokenSymbol: sym,
+        amountRaw: added,
+        amountExact: ethers.formatUnits(added, decimals),
+        amountFormatted: formatPretty(added, decimals, 4),
+        decimals,
+        counterparty: SCHEDULER_CONTRACT_ADDRESS,
+        explorerUrl: `${ARC_EXPLORER}/tx/${log.transactionHash}`,
+      });
+    } catch {
+      continue;
+    }
+  }
+
+  for (const log of scheduleExecutedLogs) {
+    if (!log.transactionHash) continue;
+    const id = `${log.transactionHash.toLowerCase()}:${log.index}`;
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+    try {
+      const parsed = schedulerIface.parseLog({ topics: [...log.topics], data: log.data });
+      if (!parsed || parsed.name !== "ScheduleExecuted") continue;
+      const tokenAddr = ethers.getAddress(String(parsed.args[3]));
+      const tokenMeta = TRACKED_TOKEN_BY_LOWER.get(tokenAddr.toLowerCase());
+      const totalPaid = BigInt(parsed.args[5]);
+      const ts = Number(BigInt(parsed.args[7]));
+      rememberBlockTimestamp(log.blockNumber, ts);
+      const decimals = tokenMeta?.decimals ?? 6;
+      const sym = tokenMeta?.symbol ?? "ERC20";
+      protocolEntries.push({
+        id,
+        txHash: log.transactionHash,
+        logIndex: log.index,
+        blockNumber: log.blockNumber,
+        timestamp: ts > 0 ? ts : null,
+        kind: "schedule_executed",
+        label: `Auto-Paid Schedule #${String(parsed.args[0])} (Cycle ${String(parsed.args[4])})`,
+        direction: "out",
+        tokenSymbol: sym,
+        amountRaw: totalPaid,
+        amountExact: ethers.formatUnits(totalPaid, decimals),
+        amountFormatted: formatPretty(totalPaid, decimals, 4),
+        decimals,
+        counterparty: SCHEDULER_CONTRACT_ADDRESS,
+        explorerUrl: `${ARC_EXPLORER}/tx/${log.transactionHash}`,
+      });
+    } catch {
+      continue;
+    }
+  }
+
+  for (const log of scheduleCancelledLogs) {
+    if (!log.transactionHash) continue;
+    const id = `${log.transactionHash.toLowerCase()}:${log.index}`;
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+    try {
+      const parsed = schedulerIface.parseLog({ topics: [...log.topics], data: log.data });
+      if (!parsed || parsed.name !== "ScheduleCancelled") continue;
+      const tokenAddr = ethers.getAddress(String(parsed.args[2]));
+      const tokenMeta = TRACKED_TOKEN_BY_LOWER.get(tokenAddr.toLowerCase());
+      const refunded = BigInt(parsed.args[3]);
+      const ts = Number(BigInt(parsed.args[4]));
+      rememberBlockTimestamp(log.blockNumber, ts);
+      const decimals = tokenMeta?.decimals ?? 6;
+      const sym = tokenMeta?.symbol ?? "ERC20";
+      protocolEntries.push({
+        id,
+        txHash: log.transactionHash,
+        logIndex: log.index,
+        blockNumber: log.blockNumber,
+        timestamp: ts > 0 ? ts : null,
+        kind: "schedule_cancelled",
+        label: `Cancelled Schedule #${String(parsed.args[0])}`,
+        direction: refunded > 0n ? "in" : "protocol",
+        tokenSymbol: sym,
+        amountRaw: refunded > 0n ? refunded : null,
+        amountExact: refunded > 0n ? ethers.formatUnits(refunded, decimals) : null,
+        amountFormatted: refunded > 0n ? formatPretty(refunded, decimals, 4) : null,
+        decimals: refunded > 0n ? decimals : null,
+        counterparty: SCHEDULER_CONTRACT_ADDRESS,
+        explorerUrl: `${ARC_EXPLORER}/tx/${log.transactionHash}`,
+      });
+    } catch {
+      continue;
+    }
+  }
+
   const txGroups = new Map<string, DecodedTransferRecord[]>();
   for (const rec of transferRecords) {
     const txKey = rec.txHash.toLowerCase();
@@ -685,14 +880,6 @@ export async function fetchOnChainHistory(
       LEGACY_EURC_VAULT_ADDRESS,
     ].map((a) => a.toLowerCase())
   );
-  const pairLower = pairState?.pairAddress?.toLowerCase() ?? "";
-  const routerLower = ROUTER_ADDRESS.toLowerCase();
-  const nexioSwapLower = NEXIO_SWAP_ADDRESS.toLowerCase();
-
-  const isLpEndpoint = (addrLower: string) =>
-    (pairLower !== "" && addrLower === pairLower) ||
-    addrLower === routerLower ||
-    addrLower === nexioSwapLower;
 
   const classifiedTransfers: OnChainHistoryEntry[] = [];
 
@@ -738,14 +925,6 @@ export async function fetchOnChainHistory(
     } else if (isCrossAssetSwap) {
       kind = "swap";
       label = isOutgoing ? `Swap ${rec.tokenSymbol} Sold` : `Swap ${rec.tokenSymbol} Received`;
-    } else if (isLpEndpoint(counterpartyLower)) {
-      if (isOutgoing) {
-        kind = "lp_add";
-        label = `Add ${rec.tokenSymbol} Liquidity`;
-      } else {
-        kind = "lp_remove";
-        label = `Remove ${rec.tokenSymbol} Liquidity`;
-      }
     } else if (isOutgoing) {
       kind = "send";
       label = `Sent ${rec.tokenSymbol}`;
@@ -939,11 +1118,8 @@ export async function fetchStablecoinFlowsForDays(
   }
 
   const job = (async (): Promise<StablecoinFlowHistoryResult> => {
-    const [{ fromBlock: targetFromBlock, latestBlock, latestTs, secPerBlock }, pairState] =
-      await Promise.all([
-        resolveTimeframeStartBlock(days, opts?.signal),
-        fetchPairState(undefined, EURC_ADDRESS).catch(() => null),
-      ]);
+    const { fromBlock: targetFromBlock, latestBlock, latestTs, secPerBlock } =
+      await resolveTimeframeStartBlock(days, opts?.signal);
 
     if (latestBlock <= 0) {
       return {
@@ -1105,13 +1281,6 @@ export async function fetchStablecoinFlowsForDays(
         LEGACY_EURC_VAULT_ADDRESS,
       ].map((a) => a.toLowerCase())
     );
-    const pairLower = pairState?.pairAddress?.toLowerCase() ?? "";
-    const routerLower = ROUTER_ADDRESS.toLowerCase();
-    const nexioSwapLower = NEXIO_SWAP_ADDRESS.toLowerCase();
-    const isLpEndpoint = (addrLower: string) =>
-      (pairLower !== "" && addrLower === pairLower) ||
-      addrLower === routerLower ||
-      addrLower === nexioSwapLower;
 
     const flows: StablecoinFlowEvent[] = [];
     for (const rec of decoded) {
@@ -1139,8 +1308,6 @@ export async function fetchStablecoinFlowsForDays(
         kind = isOutgoing ? "vault_stake" : "vault_withdraw";
       } else if (isCrossAssetSwap) {
         kind = "swap";
-      } else if (isLpEndpoint(counterpartyLower)) {
-        kind = isOutgoing ? "lp_add" : "lp_remove";
       } else {
         kind = isOutgoing ? "send" : "receive";
       }

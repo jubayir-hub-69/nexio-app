@@ -661,193 +661,7 @@ export function PriceImpactMeter({
 }
 
 /* ============================================================================
- * 4. Liquidity (LP) — Reserve Ratio Bar & 5% Skew Comparator Gauge
- * ========================================================================== */
-
-export type LiquidityTelemetryBarProps = {
-  reserveUsdcRaw: bigint;
-  reserveEurcRaw: bigint;
-  eurcSpotOut?: bigint | null;
-  reserveUsdcLabel: string;
-  reserveEurcLabel: string;
-  userSharePctLabel?: string;
-  theme?: "dark" | "light";
-  className?: string;
-};
-
-export function LiquidityTelemetryBar({
-  reserveUsdcRaw,
-  reserveEurcRaw,
-  eurcSpotOut = null,
-  reserveUsdcLabel,
-  reserveEurcLabel,
-  userSharePctLabel,
-  theme,
-  className = "",
-}: LiquidityTelemetryBarProps) {
-  const usdcBps = useMemo(() => {
-    const eurcInUsdc =
-      eurcSpotOut !== null && eurcSpotOut > ZERO
-        ? (reserveEurcRaw * eurcSpotOut) / UNIT_6
-        : reserveEurcRaw;
-    const total = reserveUsdcRaw + eurcInUsdc;
-    if (total <= ZERO) return 5000;
-    return Number((reserveUsdcRaw * BPS_SCALE) / total);
-  }, [reserveUsdcRaw, reserveEurcRaw, eurcSpotOut]);
-
-  const usdcRatio = Math.min(1, Math.max(0, usdcBps / 10000));
-  const eurcPct = ((10000 - usdcBps) / 100).toFixed(1);
-  const usdcPct = (usdcBps / 100).toFixed(1);
-
-  return (
-    <div
-      data-theme={theme}
-      className={`rounded-2xl border border-slate-300 dark:border-white/[0.08] bg-slate-100 dark:bg-black/35 p-3.5 space-y-2.5 ${className}`.trim()}
-    >
-      <div className="nx-num flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-400">
-        <span>Pool Reserve Balance</span>
-        {userSharePctLabel !== undefined && (
-          <span className="text-sky-800 dark:text-cyan-300">Your Share: {userSharePctLabel}%</span>
-        )}
-      </div>
-
-      <div className="relative flex h-2.5 w-full overflow-hidden rounded-full bg-emerald-600 dark:bg-emerald-500/85">
-        <div
-          className="h-full w-full origin-left bg-sky-600 dark:bg-cyan-500 transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
-          style={{ transform: `scaleX(${usdcRatio})` }}
-        />
-      </div>
-
-      <div className="nx-num flex items-center justify-between gap-2 text-xs font-bold">
-        <span className="flex items-center gap-1.5 text-slate-900 dark:text-slate-200">
-          <span className="h-2 w-2 rounded-full bg-sky-600 dark:bg-cyan-500" />
-          <span>{reserveUsdcLabel} USDC</span>
-          <span className="text-slate-600 dark:text-slate-400">({usdcPct}%)</span>
-        </span>
-        <span className="flex items-center gap-1.5 text-slate-900 dark:text-slate-200">
-          <span className="text-slate-600 dark:text-slate-400">({eurcPct}%)</span>
-          <span>{reserveEurcLabel} EURC</span>
-          <span className="h-2 w-2 rounded-full bg-emerald-600 dark:bg-emerald-500" />
-        </span>
-      </div>
-    </div>
-  );
-}
-
-export type ReserveSkewGaugeProps = {
-  poolEurcUsd: number | null;
-  liveEurcUsd: number | null;
-  skewBps: number | null;
-  skewLimitBps?: number;
-  ready?: boolean;
-  theme?: "dark" | "light";
-  className?: string;
-};
-
-export function ReserveSkewGauge({
-  poolEurcUsd,
-  liveEurcUsd,
-  skewBps,
-  skewLimitBps = 500,
-  ready = true,
-  theme,
-  className = "",
-}: ReserveSkewGaugeProps) {
-  const poolEmpty = ready && poolEurcUsd === null;
-  const quoteMissing = ready && poolEurcUsd !== null && liveEurcUsd === null;
-  const isSkewed = skewBps !== null && skewBps > skewLimitBps;
-  const blocked = quoteMissing || isSkewed;
-
-  const signedNorm = useMemo(() => {
-    if (poolEurcUsd === null || liveEurcUsd === null || liveEurcUsd <= 0) return 0;
-    const signedBps = ((poolEurcUsd - liveEurcUsd) / liveEurcUsd) * 10000;
-    const maxScale = skewLimitBps * 1.5;
-    return Math.max(-0.96, Math.min(0.96, signedBps / maxScale));
-  }, [poolEurcUsd, liveEurcUsd, skewLimitBps]);
-
-  const pipX = 120 + signedNorm * 120;
-
-  return (
-    <div
-      data-theme={theme}
-      className={`rounded-2xl border p-3.5 ${
-        !ready || poolEmpty
-          ? "border-slate-300 dark:border-white/10 bg-slate-100 dark:bg-white/[0.03] text-slate-800 dark:text-slate-300"
-          : blocked
-            ? "border-amber-500/45 bg-amber-50 dark:bg-amber-500/10 text-amber-950 dark:text-amber-100"
-            : "border-emerald-600/35 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/[0.08] text-emerald-950 dark:text-emerald-100"
-      } ${className}`.trim()}
-    >
-      <div className="nx-num flex items-center justify-between gap-2 text-[11px] font-extrabold">
-        <span className="flex items-center gap-1.5 uppercase tracking-wider">
-          {blocked ? <LockIcon size={13} /> : <ShieldCheckIcon size={14} />}
-          <span>{blocked ? "5% Skew Guard Active" : "5% Skew Guard · Parity Safe"}</span>
-        </span>
-        <span>
-          {!ready
-            ? "Syncing..."
-            : poolEmpty
-              ? "Empty Pool"
-              : quoteMissing
-                ? "Spot Pending"
-                : `${((skewBps ?? 0) / 100).toFixed(2)}% delta`}
-        </span>
-      </div>
-
-      {ready && !poolEmpty && (
-        <svg
-          viewBox="0 0 240 28"
-          className="mt-2 w-full h-7"
-          role="img"
-          aria-label="Pool reserve price skew comparator against live market spot"
-        >
-          {/* Outer blocked zones (0..40 and 200..240) */}
-          <rect x="4" y="9" width="36" height="8" rx="4" fill="rgba(225, 29, 72, 0.3)" />
-          <rect x="200" y="9" width="36" height="8" rx="4" fill="rgba(225, 29, 72, 0.3)" />
-          {/* Safe ±5% parity zone (40..200) */}
-          <rect x="40" y="9" width="160" height="8" rx="2" fill="rgba(5, 150, 105, 0.28)" />
-          {/* Threshold ticks (-5%, 0%, +5%) */}
-          <line x1="40" y1="6" x2="40" y2="20" stroke="#d97706" strokeWidth="1.6" />
-          <line x1="120" y1="5" x2="120" y2="21" stroke="currentColor" strokeOpacity="0.65" strokeWidth="1.6" />
-          <line x1="200" y1="6" x2="200" y2="20" stroke="#d97706" strokeWidth="1.6" />
-
-          {!quoteMissing && (
-            <g
-              style={{
-                transform: `translateX(${(pipX - 120).toFixed(1)}px)`,
-                transition: "transform 380ms cubic-bezier(0.22, 1, 0.36, 1)",
-              }}
-            >
-              <circle
-                cx="120"
-                cy="13"
-                r="5.5"
-                fill={blocked ? "#d97706" : "#059669"}
-                stroke="#ffffff"
-                strokeWidth="1.5"
-              />
-            </g>
-          )}
-        </svg>
-      )}
-
-      <p className="nx-num mt-1.5 text-[11px] font-semibold leading-relaxed">
-        {!ready
-          ? "Reading on-chain USDC/EURC reserves and live market spot."
-          : poolEurcUsd === null
-            ? "Pool has zero reserves. Initial deposit must sit within 5.00% of live market spot; withdrawals remain available."
-            : liveEurcUsd === null
-              ? `Pool prices 1 EURC at ${poolEurcUsd.toFixed(4)} USDC. Live market spot is unavailable, so new deposits are paused while withdrawals stay open.`
-              : blocked
-                ? `Pool (${poolEurcUsd.toFixed(4)}) diverges ${((skewBps ?? 0) / 100).toFixed(2)}% from live market spot (${liveEurcUsd.toFixed(4)}). Deposits lock above 5.00%; withdrawals stay open.`
-                : `Pool (${poolEurcUsd.toFixed(4)} USDC) tracks within 5.00% of live market spot (${liveEurcUsd.toFixed(4)} USDC).`}
-      </p>
-    </div>
-  );
-}
-
-/* ============================================================================
- * 5. Portfolio & Vaults — VaultPositionMeter & Exact BigInt Allocation Bar
+ * 4. Portfolio & Vaults — VaultPositionMeter & Exact BigInt Allocation Bar
  * ========================================================================== */
 
 export type VaultPositionMeterProps = {
@@ -914,8 +728,6 @@ export function VaultPositionMeter({
 export type PortfolioAllocationBarProps = {
   usdcTotal6: bigint;
   eurcTotal6: bigint;
-  lpUsdc6?: bigint;
-  lpEurc6?: bigint;
   eurcSpotOut: bigint | null;
   theme?: "dark" | "light";
   className?: string;
@@ -924,30 +736,26 @@ export type PortfolioAllocationBarProps = {
 export function PortfolioAllocationBar({
   usdcTotal6,
   eurcTotal6,
-  lpUsdc6 = ZERO,
-  lpEurc6 = ZERO,
   eurcSpotOut,
   theme,
   className = "",
 }: PortfolioAllocationBarProps) {
-  const { usdcBps, eurcBps, lpBps, awaitingRate } = useMemo(() => {
-    const hasEurc = eurcTotal6 > ZERO || lpEurc6 > ZERO;
+  const { usdcBps, eurcBps, awaitingRate } = useMemo(() => {
+    const hasEurc = eurcTotal6 > ZERO;
     if (hasEurc && (eurcSpotOut === null || eurcSpotOut <= ZERO)) {
-      return { usdcBps: 0, eurcBps: 0, lpBps: 0, awaitingRate: true };
+      return { usdcBps: 0, eurcBps: 0, awaitingRate: true };
     }
     const spot = eurcSpotOut ?? ZERO;
     const usdcUsd = usdcTotal6;
     const eurcUsd = (eurcTotal6 * spot) / UNIT_6;
-    const lpUsd = lpUsdc6 + (lpEurc6 * spot) / UNIT_6;
-    const total = usdcUsd + eurcUsd + lpUsd;
+    const total = usdcUsd + eurcUsd;
     if (total <= ZERO) {
-      return { usdcBps: 0, eurcBps: 0, lpBps: 0, awaitingRate: false };
+      return { usdcBps: 0, eurcBps: 0, awaitingRate: false };
     }
     const u = Number((usdcUsd * BPS_SCALE) / total);
-    const e = Number((eurcUsd * BPS_SCALE) / total);
-    const l = Math.max(0, 10000 - u - e);
-    return { usdcBps: u, eurcBps: e, lpBps: lpUsd > ZERO ? l : 0, awaitingRate: false };
-  }, [usdcTotal6, eurcTotal6, lpUsdc6, lpEurc6, eurcSpotOut]);
+    const e = Math.max(0, 10000 - u);
+    return { usdcBps: u, eurcBps: eurcUsd > ZERO ? e : 0, awaitingRate: false };
+  }, [usdcTotal6, eurcTotal6, eurcSpotOut]);
 
   return (
     <div data-theme={theme} className={`w-full space-y-4 ${className}`.trim()}>
@@ -966,12 +774,6 @@ export function PortfolioAllocationBar({
               <div
                 className="h-full rounded-full bg-emerald-600 dark:bg-emerald-500 transition-[flex-grow] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
                 style={{ flexGrow: eurcBps }}
-              />
-            )}
-            {lpBps > 0 && (
-              <div
-                className="h-full rounded-full bg-indigo-600 dark:bg-sky-400 transition-[flex-grow] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
-                style={{ flexGrow: lpBps }}
               />
             )}
           </>
@@ -993,15 +795,6 @@ export function PortfolioAllocationBar({
             ({awaitingRate ? "…" : `${(eurcBps / 100).toFixed(1)}%`})
           </span>
         </span>
-        {(lpUsdc6 > ZERO || lpEurc6 > ZERO) && (
-          <span className="inline-flex items-center gap-2 text-slate-900 dark:text-slate-100">
-            <span className="h-2.5 w-2.5 rounded-full bg-indigo-600 dark:bg-sky-400" />
-            <span>LP Pool</span>
-            <span className="text-slate-600 dark:text-slate-400">
-              ({awaitingRate ? "…" : `${(lpBps / 100).toFixed(1)}%`})
-            </span>
-          </span>
-        )}
       </div>
     </div>
   );
@@ -1073,12 +866,12 @@ export function DailyGmGauge({
 
   const progressCaption =
     safeStreak < 30
-      ? `${safeStreak}/30D to Tier 1 · Unranked · Building Streak`
+      ? `${safeStreak} / 30D to Tier 1`
       : safeStreak < 90
-        ? `${safeStreak}/90D to Tier 2 · Tier 1 Active (10 bps · 20 batch)`
+        ? `${safeStreak} / 90D to Tier 2`
         : safeStreak < 180
-          ? `${safeStreak}/180D to Tier 3 VIP · Tier 2 Active (5 bps · 50 batch)`
-          : "Tier 3 Highest VIP Unlocked · 0 bps Fee Waiver · Unlimited Batch";
+          ? `${safeStreak} / 180D to Tier 3 VIP`
+          : "Tier 3 VIP Active · 0 bps Fee";
 
   const showResetUrgency =
     safeStreak > 0 &&
@@ -1230,34 +1023,15 @@ export function DailyGmGauge({
         </text>
       </svg>
 
-      {/* Progress & 3-Tier Segment Legend */}
+      {/* Minimal Progress Caption */}
       <div className="nx-num mt-2 text-xs font-extrabold text-slate-700 dark:text-slate-300">
         {progressCaption}
-      </div>
-
-      <div className="nx-num mt-2.5 flex flex-wrap items-center justify-center gap-1.5">
-        {GM_THREE_TIER_SEGMENTS.map((seg) => {
-          const unlocked = safeStreak >= seg.minStreak;
-          return (
-            <span
-              key={seg.tier}
-              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
-                unlocked
-                  ? "border-emerald-600/40 dark:border-emerald-400/40 bg-emerald-100 dark:bg-emerald-500/15 text-emerald-900 dark:text-emerald-300"
-                  : "border-slate-300 dark:border-white/10 bg-slate-100 dark:bg-white/[0.04] text-slate-700 dark:text-slate-400"
-              }`}
-            >
-              <span>{seg.label}</span>
-              <span className="opacity-75">· {seg.feeLabel}</span>
-            </span>
-          );
-        })}
       </div>
 
       {showResetUrgency && streakExpiresInSec !== null && (
         <div className="nx-num mt-2.5 inline-flex items-center gap-1.5 rounded-xl border border-amber-500/45 bg-amber-100 dark:bg-amber-500/12 px-3 py-1.5 text-[11px] font-extrabold text-amber-950 dark:text-amber-200">
           <AlertTriangleIcon size={13} />
-          <span>48h window closes in {formatDurationHm(streakExpiresInSec)} — check in now to keep {safeStreak}D streak</span>
+          <span>Window closes in {formatDurationHm(streakExpiresInSec)} — check in now</span>
         </div>
       )}
     </div>

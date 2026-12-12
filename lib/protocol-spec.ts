@@ -15,11 +15,9 @@ import {
   EURC_ADDRESS,
   EURC_DECIMALS,
   EURC_VAULT_ADDRESS,
-  FACTORY_ADDRESS,
   LEGACY_DAILY_GM_ADDRESS,
   LEGACY_EURC_VAULT_ADDRESS,
   LEGACY_USDC_VAULT_ADDRESS,
-  LP_DECIMALS,
   MAX_SWAP_PRICE_IMPACT_BPS,
   MAX_SWAP_VALUE_LOSS_BPS,
   MULTICALL3_ADDRESS,
@@ -27,12 +25,14 @@ import {
   NATIVE_USDC_DECIMALS,
   NEXIO_SWAP_ADDRESS,
   NLP_DECIMALS,
-  POOL_SKEW_LIMIT_BPS,
-  ROUTER_ADDRESS,
   USDC_ERC20_ADDRESS,
   USDC_VAULT_ADDRESS,
   WUSDC_DECIMALS,
 } from "@/lib/contracts";
+import {
+  SCHEDULER_CONTRACT_ADDRESS,
+  SCHEDULER_DEPLOY_TX,
+} from "@/lib/scheduler";
 import {
   DEFAULT_FEE_RECIPIENT,
   GM_COOLDOWN_SECONDS,
@@ -44,7 +44,6 @@ import {
 } from "@/lib/gm-tiers";
 
 export const MULTICALL3_CANONICAL_ADDRESS = MULTICALL3_ADDRESS;
-export const LP_MAX_SKEW_BPS = POOL_SKEW_LIMIT_BPS;
 export const SWAP_MAX_PRICE_IMPACT_BPS = MAX_SWAP_PRICE_IMPACT_BPS;
 export const SWAP_MAX_VALUE_LOSS_BPS = MAX_SWAP_VALUE_LOSS_BPS;
 
@@ -68,6 +67,7 @@ export const DEPLOYMENT_TX_HASHES = {
   NexioUSDCVault: "0x14a46165848c706191f0ab72640c4c421272894b1fa1786af15e84b8fc3f446c",
   NexioSwap: "0xd0257d930ac6c195b60f282a00ccded4bf9100497e8ebcb77bb44addf1bb358c",
   NexioAddressBook: "0xdc48cc4b1b433e90e6a87a682fd85ae2a8efb01583577245a6a9c71b0bab1828",
+  NexioScheduler: "0x73cdbf7c24c9e944302e5f50a6df33c0c95522e2b2c04a806403117d707eb488",
 } as const;
 
 export const DOCS_MOTION_SVGS = {
@@ -75,7 +75,7 @@ export const DOCS_MOTION_SVGS = {
   batch: "/docs/batch-settlement.svg",
   vaults: "/docs/vault-nlp-engine.svg",
   swap: "/docs/swap-routing-motion.svg",
-  liquidity: "/docs/lp-skew-guard.svg",
+  scheduler: "/docs/schedule-payroll-flow.svg",
   dailyGm: "/docs/daily-gm-tiers.svg",
   identity: "/docs/ans-identity-recovery.svg",
   history: "/docs/history-indexer.svg",
@@ -96,7 +96,6 @@ export type NetworkSpec = {
   };
   erc20UsdcDecimals: number;
   eurcDecimals: number;
-  lpDecimals: number;
   nlpDecimals: number;
   usdcPrecompileScale: string;
   gasBufferUsdc: string;
@@ -129,7 +128,6 @@ export const NETWORK_SPEC: NetworkSpec = {
   },
   erc20UsdcDecimals: WUSDC_DECIMALS,
   eurcDecimals: EURC_DECIMALS,
-  lpDecimals: LP_DECIMALS,
   nlpDecimals: NLP_DECIMALS,
   usdcPrecompileScale: "10^12 (1 USDC = 10^18 native gas wei = 10^6 ERC-20 units)",
   gasBufferUsdc: ethers.formatUnits(NATIVE_GAS_BUFFER, NATIVE_USDC_DECIMALS),
@@ -215,7 +213,7 @@ export const CONTRACT_SPECS: readonly ContractSpec[] = [
     envOverrideVar: null,
     role: "Canonical Arc Mainnet Euro stablecoin (6 decimals).",
     integrationNote:
-      "Marked in USD across Portfolio, Vault NLP normalization, and the LP Skew Guard via pure unskewed two-sided live market spot (`spotOnly: true, feeBps: 0`, canceling pool swap fees via `(bidOut + impliedAskOut + 1n) / 2n`). Never assumed 1:1 with USDC.",
+      "Marked in USD across Portfolio and Vault NLP normalization via pure unskewed two-sided live market spot (`spotOnly: true, feeBps: 0`, canceling pool swap fees via `(bidOut + impliedAskOut + 1n) / 2n`). Never assumed 1:1 with USDC.",
     readFunctions: [
       "function name() external view returns (string)",
       "function symbol() external view returns (string)",
@@ -388,9 +386,9 @@ export const CONTRACT_SPECS: readonly ContractSpec[] = [
     decimals: "6 (USDC / EURC)",
     deploymentTx: DEPLOYMENT_TX_HASHES.NexioSwap,
     envOverrideVar: "NEXT_PUBLIC_NEXIO_SWAP_ADDRESS",
-    role: "Standalone on-chain V2 swap & liquidity wrapper with automatic dust refund and allowance reset.",
+    role: "Standalone on-chain V2 USDC/EURC swap wrapper with automatic dust refund and allowance reset.",
     integrationNote:
-      "STANDALONE WRAPPER NOTE: UI Swaps route via the Nexio Server Routing Proxy's dynamic `swap.tx.to` settlement executor, and UI Liquidity interacts directly with the V2 Liquidity Router (0x52FE...4AFD). NexioSwap remains deployed for direct smart-contract V2 integrations.",
+      "STANDALONE WRAPPER NOTE: UI Swaps route via the Nexio Server Routing Proxy's dynamic `swap.tx.to` settlement executor across all verified Arc Mainnet tokens. NexioSwap remains deployed for direct smart-contract V2 integrations.",
     readFunctions: [
       "function usdc() external view returns (address)",
       "function eurc() external view returns (address)",
@@ -400,8 +398,6 @@ export const CONTRACT_SPECS: readonly ContractSpec[] = [
     writeFunctions: [
       "function swapUSDCforEURC(uint256 amountIn, uint256 amountOutMin, uint256 deadline) external returns (uint256 amountOut)",
       "function swapEURCforUSDC(uint256 amountIn, uint256 amountOutMin, uint256 deadline) external returns (uint256 amountOut)",
-      "function addLiquidity(uint256 amountUsdcDesired, uint256 amountEurcDesired, uint256 amountUsdcMin, uint256 amountEurcMin, uint256 deadline) external returns (uint256 amountUsdc, uint256 amountEurc, uint256 liquidity)",
-      "function removeLiquidity(uint256 liquidity, uint256 amountUsdcMin, uint256 amountEurcMin, uint256 deadline) external returns (uint256 amountUsdc, uint256 amountEurc)",
     ],
     events: [],
     reverts: [
@@ -451,50 +447,57 @@ export const CONTRACT_SPECS: readonly ContractSpec[] = [
     ],
   },
   {
-    id: "v2-router",
-    name: "Nexio V2 Liquidity Router",
-    solidityName: "IV2LiquidityRouter",
-    sourceFile: null,
-    category: "infrastructure",
-    address: ROUTER_ADDRESS,
-    decimals: "6 (Reserves) / 18 (LP Shares)",
-    deploymentTx: null,
-    envOverrideVar: null,
-    role: "Canonical Arc Mainnet V2 router called directly by the Nexio Liquidity module.",
+    id: "nexio-scheduler",
+    name: "NexioScheduler (Automated Payment & Payroll Engine)",
+    solidityName: "NexioScheduler",
+    sourceFile: "contracts/NexioScheduler.sol",
+    category: "protocol",
+    address: SCHEDULER_CONTRACT_ADDRESS || "Pending deployment (`npm run deploy:scheduler`)",
+    decimals: "Token-native (any standard ERC-20)",
+    deploymentTx: SCHEDULER_DEPLOY_TX || null,
+    envOverrideVar: "NEXT_PUBLIC_SCHEDULER_ADDRESS",
+    role: "Ownerless, non-custodial on-chain scheduled payment & recurring company payroll engine with exact Gregorian monthly calendar arithmetic.",
     integrationNote:
-      "Used for quote(), addLiquidity(), and removeLiquidity() on the USDC/EURC V2 pair. addLiquidity is gated client-side by the ±5.00% (500 bps) reserve-skew & live market spot freshness guard.",
+      "Supports 1–50 recipients per schedule, Escrow (pre-funded with instant 100% refund on cancel) and Allowance (just-in-time pull) modes, Once/Daily/Weekly/BiWeekly/Monthly cadences, strict CEI + nonReentrant, fee-on-transfer protection, and permissionless due execution via Vercel Schedules keeper.",
     readFunctions: [
-      "function factory() external view returns (address)",
-      "function quote(uint256 amountA, uint256 reserveA, uint256 reserveB) external pure returns (uint256 amountB)",
-      "function getAmountsOut(uint256 amountIn, address[] calldata path) external view returns (uint256[] memory amounts)",
+      "function getActiveScheduleCount() external view returns (uint256)",
+      "function getTotalScheduleCount() external view returns (uint256)",
+      "function getSenderScheduleIds(address sender) external view returns (uint256[])",
+      "function getRecipientScheduleIds(address recipient) external view returns (uint256[])",
+      "function getSchedule(uint256 scheduleId) external view returns (ScheduleView)",
+      "function getSchedulesBatch(uint256[] scheduleIds) external view returns (ScheduleView[])",
+      "function canExecute(uint256 scheduleId) external view returns (bool executable, uint8 reasonCode)",
+      "function getDueScheduleIds(uint256 cursor, uint256 limit) external view returns (uint256[] dueIds, uint256 nextCursor)",
+      "function previewUpcomingTimestamps(uint256 scheduleId, uint256 count) external view returns (uint64[])",
+      "function addCalendarMonths(uint64 baseTimestamp, uint32 monthsToAdd) external pure returns (uint64)",
     ],
     writeFunctions: [
-      "function addLiquidity(address tokenA, address tokenB, uint256 amountADesired, uint256 amountBDesired, uint256 amountAMin, uint256 amountBMin, address to, uint256 deadline) external returns (uint256 amountA, uint256 amountB, uint256 liquidity)",
-      "function removeLiquidity(address tokenA, address tokenB, uint256 liquidity, uint256 amountAMin, uint256 amountBMin, address to, uint256 deadline) external returns (uint256 amountA, uint256 amountB)",
+      "function createSchedule(CreateScheduleParams params) external returns (uint256 scheduleId)",
+      "function fundSchedule(uint256 scheduleId, uint32 additionalCycles) external",
+      "function executeSchedule(uint256 scheduleId) external",
+      "function executeDueBatch(uint256[] scheduleIds) external returns (uint256 executedCount)",
+      "function pauseSchedule(uint256 scheduleId) external",
+      "function resumeSchedule(uint256 scheduleId, bool skipMissedCycles) external",
+      "function cancelSchedule(uint256 scheduleId) external",
     ],
-    events: [],
-    reverts: ["EXPIRED", "INSUFFICIENT_A_AMOUNT", "INSUFFICIENT_B_AMOUNT", "INSUFFICIENT_LIQUIDITY"],
-  },
-  {
-    id: "v2-factory",
-    name: "Nexio V2 Pair Factory",
-    solidityName: "IV2PairFactory",
-    sourceFile: null,
-    category: "infrastructure",
-    address: FACTORY_ADDRESS,
-    decimals: "N/A",
-    deploymentTx: null,
-    envOverrideVar: null,
-    role: "Canonical V2 pair factory resolving the Arc Mainnet USDC/EURC liquidity pool.",
-    integrationNote:
-      "Resolves getPair(USDC, EURC); pair contract exposes getReserves(), token0(), totalSupply(), and 18-decimal LP ERC-20 functions.",
-    readFunctions: [
-      "function getPair(address tokenA, address tokenB) external view returns (address pair)",
-      "function allPairsLength() external view returns (uint256)",
+    events: [
+      "event ScheduleCreated(uint256 indexed scheduleId, address indexed sender, address indexed token, uint256 totalAmountPerCycle, uint256 keeperFee, uint256 initialEscrowDeposit, uint64 firstExecutionTime, uint32 maxExecutions, uint8 cadence, uint8 fundingMode, uint256 recipientCount, string label)",
+      "event ScheduleFunded(uint256 indexed scheduleId, address indexed funder, address indexed token, uint256 amountAdded, uint256 newEscrowBalance)",
+      "event ScheduleExecuted(uint256 indexed scheduleId, address indexed sender, address indexed executor, address token, uint32 executionNumber, uint256 totalPaid, uint256 keeperFeePaid, uint64 executedAt, uint64 nextExecutionTime, uint8 newStatus)",
+      "event SchedulePaused(uint256 indexed scheduleId, address indexed sender, uint64 timestamp)",
+      "event ScheduleResumed(uint256 indexed scheduleId, address indexed sender, uint64 nextExecutionTime, uint32 skippedCycles, uint64 timestamp)",
+      "event ScheduleCancelled(uint256 indexed scheduleId, address indexed sender, address indexed token, uint256 refundedEscrow, uint64 timestamp)",
     ],
-    writeFunctions: ["function createPair(address tokenA, address tokenB) external returns (address pair)"],
-    events: [],
-    reverts: [],
+    reverts: [
+      "Reentrant",
+      "Only sender",
+      "Schedule not yet due",
+      "Insufficient escrow balance",
+      "Insufficient sender balance",
+      "Insufficient sender allowance",
+      "Fee-on-transfer token unsupported",
+      "Keeper fee exceeds 5% cap",
+    ],
   },
   {
     id: "multicall3",
@@ -506,7 +509,7 @@ export const CONTRACT_SPECS: readonly ContractSpec[] = [
     decimals: "N/A",
     deploymentTx: null,
     envOverrideVar: null,
-    role: "Single-roundtrip batched RPC read aggregator for balances, vaults, NLP, DailyGM, ANS, and LP state.",
+    role: "Single-roundtrip batched RPC read aggregator for balances, vaults, NLP, DailyGM, and ANS state.",
     integrationNote:
       "STRICT READ-ONLY INVARIANT: Probed via getCode and used ONLY for eth_call read snapshots (aggregate3 with allowFailure: true, falling back to ethers JsonRpcProvider batchMaxCount: 1 with 12,000ms call timeout). NEVER used for ERC-20 transfer writes. Multi-recipient batch writes execute via EIP-5792 wallet_sendCalls with sequential prepareAndSendTx per-recipient fallback.",
     readFunctions: [
@@ -788,17 +791,17 @@ export const SECURITY_GUARDRAILS: readonly SecurityGuardrailSpec[] = [
     id: "G-02",
     title: "Native Gas Buffer on Max USDC",
     thresholdOrRule: "0.005 USDC (5 * 10^15 native wei / 5,000 ERC-20 units; scaled × N in sequential batch)",
-    enforcementLayer: "Send, Batch Send, Swap, Vault Stake, Liquidity Add",
+    enforcementLayer: "Send, Batch Send, Swap, Schedule Escrow, Vault Stake",
     description:
       "Because native USDC pays L1 gas and shares one balance with ERC-20 USDC (0x3600...0000), `maxNativeSpend` and `maxPoolUsdcSpend` reserve 0.005 USDC before truncating by 10^12 so approvals and settlement never strand the wallet.",
   },
   {
     id: "G-03",
-    title: "±5.00% Liquidity Pool Reserve-Skew & Spot-Freshness Guard",
-    thresholdOrRule: `LP_MAX_SKEW_BPS = ${LP_MAX_SKEW_BPS} bps (±5.00%) + Spot Age <= 45s`,
-    enforcementLayer: "Liquidity Add (`app/page.tsx` & `lib/contracts.ts`)",
+    title: "Non-Custodial On-Chain Scheduler Solvency & Time-Lock Guard",
+    thresholdOrRule: "`block.timestamp >= nextExecutionTime` + Exact Escrow Receipt + Ownerless CEI",
+    enforcementLayer: "`NexioScheduler.sol` + Automated Keeper (`lib/scheduler-keeper.ts`)",
     description:
-      "Blocks `addLiquidity` whenever V2 reserve ratio (or initial empty-pool ratio) diverges > 5.00% from pure two-sided live market spot OR when spot is unavailable/stale (>45s). `removeLiquidity` always remains open.",
+      "Schedules cannot execute even 1 second before `nextExecutionTime`. Escrow deposits verify exact `balanceAfter - balanceBefore` (blocking fee-on-transfer insolvency), Allowance pulls transfer directly from sender to recipients (strictly isolated from escrowed funds), and only `sender` can pause, resume, or cancel for an instant 100% refund.",
   },
   {
     id: "G-04",
@@ -820,7 +823,7 @@ export const SECURITY_GUARDRAILS: readonly SecurityGuardrailSpec[] = [
     id: "G-06",
     title: "Single-Pass Verified Allowance (`tx.wait(1)` + Propagation Poll)",
     thresholdOrRule: "`approval.token === tokenIn` + `receipt.status === 1` + `allowance >= amount`",
-    enforcementLayer: "`ensureExactAllowance` / Swap, Vaults, Liquidity",
+    enforcementLayer: "`ensureExactAllowance` / Swap, Vaults, Scheduler",
     description:
       "Requests `/swap` first (zero premature blind approvals), verifies `approval.token === tokenIn` and `minAmountOut >= acceptedMinOut`, mines `approve`, polls on-chain `allowance`, and fetches fresh `/swap` calldata before signing.",
   },
@@ -920,11 +923,11 @@ export const TROUBLESHOOTING_MATRIX: readonly TroubleshootingRow[] = [
     resolution: "Trade a smaller amount or wait for the two-sided 1-unit market spot quote to refresh.",
   },
   {
-    symptomOrCode: "Add blocked: pool skew",
-    module: "Liquidity (V2 Pool)",
-    rootCause: "V2 USDC/EURC reserve ratio differs by > 5.00% (`500 bps`) from live 1-EURC market spot, or spot quote is unavailable/stale.",
+    symptomOrCode: "Schedule not yet due / Insufficient escrow or allowance",
+    module: "Schedule Payment (NexioScheduler)",
+    rootCause: "Automated keeper or manual execution was attempted before `nextExecutionTime`, or the schedule lacks funded escrow cycles / ERC-20 allowance.",
     resolution:
-      "Wait for V2 pool arbitrage parity (`<= 5.00%`) before adding liquidity; `Remove Liquidity` always stays unlocked.",
+      "Wait until the scheduled UTC timestamp, or click `Top Up` (Escrow) / `Approve Allowance` (Treasury Pull) on the schedule card in the Schedule tab.",
   },
   {
     symptomOrCode: "No NLP available to claim",
@@ -1001,10 +1004,10 @@ export const MODULE_FLOW_SPECS: readonly ModuleFlowSpec[] = [
     svgAlt: "Automated Yield Vaults and Exact 1e18 NLP Accrual Engine animated diagram",
     contractsAndRoutes: `NexioUSDCVault (${USDC_VAULT_ADDRESS.slice(0, 6)}…${USDC_VAULT_ADDRESS.slice(-4)}), NexioVault [EURC] (${EURC_VAULT_ADDRESS.slice(0, 6)}…${EURC_VAULT_ADDRESS.slice(-4)}), Recharts 7D/30D Analytics`,
     summary:
-      "Computes exact BigInt Net Worth across single-counted wallet USDC, 1:1 staked Vault USDC/EURC, and V2 LP underlying marked against pure two-sided market spot (`spotOnly: true, feeBps: 0`), renders a live 7D/30D daily UTC Net Worth trajectory reconstructed backward from verified `eth_getLogs` transfers, and accrues continuous `1e18` NLP settled on-chain via `claimNLP()`.",
+      "Computes exact BigInt Net Worth across single-counted wallet USDC and 1:1 staked Vault USDC/EURC marked against pure two-sided market spot (`spotOnly: true, feeBps: 0`), renders a live 7D/30D daily UTC Net Worth trajectory reconstructed backward from verified `eth_getLogs` transfers, and accrues continuous `1e18` NLP settled on-chain via `claimNLP()`.",
     invariants: [
-      "Native USDC (18-dec) and ERC-20 USDC (6-dec) are counted once (`native / 10^12`); LP underlying is included in Net Worth.",
-      "7D/30D chart reconstructs all 6 buckets (`wallet`/`vault`/`lp` × `USDC`/`EURC`) backward via `Previous = Current - NetTransfers(day)` so internal Vault/LP transfers never distort Total Net Worth (zero mock or random points).",
+      "Native USDC (18-dec) and ERC-20 USDC (6-dec) are counted once (`native / 10^12`).",
+      "7D/30D chart reconstructs all 4 buckets (`wallet`/`vault` × `USDC`/`EURC`) backward via `Previous = Current - NetTransfers(day)` so internal Vault transfers never distort Total Net Worth (zero mock or random points).",
       "`deltaPoints18 = (stakedBalance * 1e12 * elapsed) / 864000` yields exact `10.00 NLP / $100 USD / 24h`, settled via `claimNLP()` emitting `NLPClaimed`.",
     ],
   },
@@ -1026,18 +1029,18 @@ export const MODULE_FLOW_SPECS: readonly ModuleFlowSpec[] = [
   },
   {
     num: "04",
-    id: "liquidity",
-    title: "USDC/EURC V2 Liquidity Pool & ±5% Reserve-Skew Guard",
-    subtitle: "Constant-product provisioning protected against stale or arbitraged reserve ratios",
-    svgPath: DOCS_MOTION_SVGS.liquidity,
-    svgAlt: "USDC/EURC Liquidity Pool and 5 percent Reserve-Skew Guard animated diagram",
-    contractsAndRoutes: "Nexio V2 Router (0x52FE…4AFD), V2 Factory (0xb0C2…C530), USDC/EURC Pair, Pure Two-Sided Spot",
+    id: "scheduler",
+    title: "Automated Scheduled Payments & Recurring Company Payroll",
+    subtitle: "Ownerless on-chain Escrow & Allowance scheduler with exact Gregorian monthly dates & Vercel Keeper",
+    svgPath: DOCS_MOTION_SVGS.scheduler,
+    svgAlt: "Nexio Automated Scheduled Payment and Payroll Execution Pipeline",
+    contractsAndRoutes: "NexioScheduler.sol, Vercel Schedule (/api/scheduler/cron), GET /api/scheduler/status, Temporal API",
     summary:
-      "Reads live V2 `getReserves()` and `totalSupply()`, auto-quotes balanced deposit legs via `router.quote()`, blocks `addLiquidity` when pool ratio diverges `> 5.00%` (`500 bps`) from fresh (`<= 45s`) market spot, and keeps `removeLiquidity` unconditionally open.",
+      "Enables companies and treasury operators to schedule single or multi-employee payouts (up to 50 recipients per run, e.g., set on the 20th to auto-pay on the 1st of every month) in USDC, EURC, or any standard ERC-20 token. Pre-funded Escrow guarantees payday solvency with 100% cancel refund, while Allowance mode pulls directly on payday.",
     invariants: [
-      "Symmetric divergence `> 500 bps` or missing/expired (`> 45s`) spot hard-locks `addLiquidity` (including empty-pool init).",
-      "`removeLiquidity` is never blocked by pool skew so LPs retain unconditional exit.",
-      "Parses settled `Transfer` receipt logs on withdrawal for exact returned `USDC` & `EURC` reporting.",
+      "Exact Gregorian calendar math (`addCalendarMonths`) lands on the exact 1st of every month with zero 30-day drift and leap-year clamping (`Jan 31 -> Feb 28/29 -> Mar 31`).",
+      "Strict `nonReentrant` + CEI + exact escrow receipt verification blocks fee-on-transfer insolvency and early execution (even 1s early reverts).",
+      "Automated Vercel Schedule keeper (`*/15 * * * *`) pre-simulates (`staticCall`) and executes due schedules permissionlessly without holding any custody or admin power over funds.",
     ],
   },
   {
@@ -1097,7 +1100,7 @@ export const MODULE_FLOW_SPECS: readonly ModuleFlowSpec[] = [
     svgAlt: "Adaptive eth_getLogs History Indexer and SSOT Spec Pipeline animated diagram",
     contractsAndRoutes: "lib/history.ts (`eth_getLogs`), lib/treasury-export.ts (CSV), lib/protocol-spec.ts, /docs, /docs.txt, /llms.txt",
     summary:
-      "Scans Arc Mainnet `Transfer` logs across verified tokens (`USDC`, `EURC`, `cirBTC`, `WETH`, `XAUM`—classifying sends, receives, multi-token swaps, vault stakes/withdrawals, and LP events) alongside `NLPClaimed`, `CheckedIn`, `DomainRegistered`, `ContactSaved`, and `ContactRemoved` logs, and exports full-precision RFC 4180 CSV accounting ledgers strictly client-side.",
+      "Scans Arc Mainnet `Transfer` logs across verified tokens (`USDC`, `EURC`, `cirBTC`, `WETH`, `XAUM`—classifying sends, receives, multi-token swaps, and vault stakes/withdrawals) alongside `NLPClaimed`, `ScheduleCreated`/`ScheduleExecuted`/`ScheduleCancelled`, `CheckedIn`, `DomainRegistered`, `ContactSaved`, and `ContactRemoved` logs, and exports full-precision RFC 4180 CSV accounting ledgers strictly client-side.",
     invariants: [
       "Automatic binary block-range halving on RPC limits + `${txHash}:${logIndex}` deterministic deduplication across active and legacy contracts.",
       "Enterprise CSV Export (`Date (UTC), Transaction Hash, Type, Asset, Amount, Status`) preserves exact full-precision decimals via `formatUnits(amountRaw, decimals)` with UTF-8 BOM and formula-injection defense.",
@@ -1215,15 +1218,15 @@ export function buildDocsTxt(): string {
     "  - Multi-recipient batch transfers execute via EIP-5792 `wallet_sendCalls` when supported by the connected wallet, with automatic fallback to sequential `prepareAndSendTx` transactions and per-recipient retry tracking.",
     `  - Multicall3 (${MULTICALL3_CANONICAL_ADDRESS}) is used STRICTLY for batched eth_call reads (aggregate3) and NEVER for ERC-20 transfer writes.`,
     "",
-    "5. .NEX IDENTITY, ADDRESS BOOK, ANALYTICS, CSV LEDGER & LP GUARD",
-    "----------------------------------------------------------------",
+    "5. .NEX IDENTITY, ADDRESS BOOK, ANALYTICS, CSV LEDGER & SCHEDULED PAYROLL",
+    "-------------------------------------------------------------------------",
     "- .nex Domains (`NexNameService`): 1 wallet = 1 permanent `.nex` name; labels are normalized lowercase `[a-z0-9-]{1,63}` without `.nex` (rejecting `.eth`/`.arc`). Always pre-check `isAvailable(label)` before `resolve(label)` and `hasDomain(wallet)` before `resolveByAddress(wallet)` because unregistered lookups revert.",
     "- Sovereign Recovery: Clearing browser storage never affects on-chain ownership. Identity Vault / Nexio Pass calls `hasDomain(wallet)` -> `resolveByAddress(wallet)` -> verifies `resolve(label) === wallet`.",
-    `- On-Chain Address Book (\`NexioAddressBook\`, ${ADDRESS_BOOK_ADDRESS}): Wallet-scoped (\`msg.sender\`) recipient whitelist storing up to 100 labeled 0x/.nex contacts on Arc Mainnet, integrated with live autocomplete in Single and Batch Send.`,
+    `- On-Chain Address Book (\`NexioAddressBook\`, ${ADDRESS_BOOK_ADDRESS}): Wallet-scoped (\`msg.sender\`) recipient whitelist storing up to 100 labeled 0x/.nex contacts on Arc Mainnet, integrated with live autocomplete in Single, Batch, and Scheduled Send.`,
     "- Automated Vaults & Exact NLP Math: `NexioUSDCVault` (`0x77e4...e599`) and `NexioVault` [EURC] (`0xfE12...4CB7`) custody 1:1 6-decimal principal and accrue 18-decimal NLP via `deltaPoints18 = (stakedBalance * 1e12 * elapsed) / 864000` (`$100 USD` staked = exact `10.00 NLP` per `24h`, USD-normalized for EURC via `computeUsdScaledVaultNlp18`). Pending NLP settles on-chain via `claimNLP()` emitting `NLPClaimed`.",
-    "- 7D / 30D Portfolio Net Worth Analytics (`lib/portfolio-analytics.ts`): Reconstructs daily UTC snapshots backward from verified Wallet + Vault + LP balances (`Previous = Current - NetTransfers(day)`) using `eth_getLogs` stablecoin flows so internal Vault/LP moves preserve Total Net Worth, multiplied by live EURC spot (zero synthetic/mock points).",
+    "- 7D / 30D Portfolio Net Worth Analytics (`lib/portfolio-analytics.ts`): Reconstructs daily UTC snapshots backward from verified Wallet + Vault balances (`Previous = Current - NetTransfers(day)`) using `eth_getLogs` stablecoin flows so internal Vault moves preserve Total Net Worth, multiplied by live EURC spot (zero synthetic/mock points).",
     "- Enterprise Transaction CSV Export (`lib/treasury-export.ts`): 100% client-side RFC 4180 ledger export (`Date (UTC), Transaction Hash, Type, Asset, Amount, Status`) with UTF-8 BOM, zero decimal truncation (`formatUnits`), and formula-injection escaping.",
-    `- Liquidity Skew Guard: Compares V2 USDC/EURC reserve ratio against pure two-sided 1-EURC live market spot. Symmetric divergence > ${LP_MAX_SKEW_BPS} bps (5.00%) or missing/stale (>45s) spot blocks addLiquidity; removeLiquidity stays open at all times.`,
+    "- Automated Scheduled Payments & Payroll (`NexioScheduler.sol`): Ownerless on-chain scheduler supporting 1–50 recipients per run, Pre-Funded Escrow (100% cancel refund) or Treasury Allowance Pull, exact Gregorian monthly calendar arithmetic, and automated Vercel Schedule keeper execution (`*/15 * * * *`).",
     "",
     "6. SECURITY GUARDRAILS",
     "----------------------",
@@ -1289,8 +1292,9 @@ export function buildLlmsTxt(): string {
 - **Shared Native / ERC-20 USDC State**: Native gas \`USDC\` (\`eth_getBalance\`, \`18\` decimals) and ERC-20 \`USDC\` (\`${USDC_ERC20_ADDRESS}\`, \`6\` decimals) share one underlying balance scaled by \`10^12\` (\`1 USDC = 10^18 wei = 10^6 ERC-20 units\`). Never sum both in Net Worth, and never call WETH9 \`deposit()\`/\`withdraw()\` on \`${USDC_ERC20_ADDRESS}\`.
 - **Pure Unskewed Two-Sided EURC Spot**: \`${EURC_ADDRESS}\` (\`6\` decimals) is valued via parallel \`1 EURC -> USDC\` and \`1 USDC -> EURC\` quotes (\`spotOnly: true, feeBps: 0\`), computing exact mid-spot \`(bidOut + impliedAskOut + 1n) / 2n\` when spread \`<= 400 bps\` (\`30s\` TTL, \`45s\` hard staleness ceiling).
 - **Exact Vault NLP Rate & On-Chain Claim**: \`deltaPoints18 = (stakedBalance * 1e12 * elapsed) / 864000\` (\`$100 USD\` staked = exact \`10.00 NLP\` per \`24h\` / \`86,400s\`, USD-normalized for EURC via \`computeUsdScaledVaultNlp18\`), settled on-chain via \`claimNLP()\` emitting \`NLPClaimed\`.
-- **7D / 30D Portfolio Analytics & Enterprise CSV Ledger**: Daily UTC Net Worth trajectory (\`lib/portfolio-analytics.ts\`) reconstructs all 6 stablecoin buckets (\`wallet\`/\`vault\`/\`lp\` × \`USDC\`/\`EURC\`) backward from verified \`eth_getLogs\` flows (\`Previous = Current - NetTransfers(day)\`) without distorting Net Worth on internal Vault/LP transfers; \`lib/treasury-export.ts\` exports full-precision RFC 4180 CSV ledgers (\`Date (UTC), Transaction Hash, Type, Asset, Amount, Status\`) client-side with UTF-8 BOM and formula-injection escaping.
-- **Max Spend Gas Buffer**: \`${NETWORK_SPEC.gasBufferUsdc} USDC\` (\`${NETWORK_SPEC.gasBufferNativeWei}\` native wei / \`${NETWORK_SPEC.gasBufferErc20Units}\` ERC-20 units) reserved across Send, Batch Send, Swap, Vault Stake, and Liquidity Add.
+- **7D / 30D Portfolio Analytics & Enterprise CSV Ledger**: Daily UTC Net Worth trajectory (\`lib/portfolio-analytics.ts\`) reconstructs all 4 stablecoin buckets (\`wallet\`/\`vault\` × \`USDC\`/\`EURC\`) backward from verified \`eth_getLogs\` flows (\`Previous = Current - NetTransfers(day)\`) without distorting Net Worth on internal Vault transfers; \`lib/treasury-export.ts\` exports full-precision RFC 4180 CSV ledgers (\`Date (UTC), Transaction Hash, Type, Asset, Amount, Status\`) client-side with UTF-8 BOM and formula-injection escaping.
+- **Automated Scheduled Payments & Payroll (\`NexioScheduler.sol\`)**: Ownerless, non-custodial on-chain payment scheduler supporting 1–50 recipients per run, Pre-Funded Escrow (with 100% instant cancel refund) or Treasury Allowance Pull, exact Gregorian monthly calendar arithmetic (e.g., 1st of every month with zero 30-day drift), and permissionless automated execution via Vercel Schedule keeper (\`*/15 * * * *\`).
+- **Max Spend Gas Buffer**: \`${NETWORK_SPEC.gasBufferUsdc} USDC\` (\`${NETWORK_SPEC.gasBufferNativeWei}\` native wei / \`${NETWORK_SPEC.gasBufferErc20Units}\` ERC-20 units) reserved across Send, Batch Send, Swap, Schedule Escrow, and Vault Stake.
 
 ## Deployed Contracts, Tokens & Infrastructure
 

@@ -1245,8 +1245,6 @@ export type AccountProtocolSnapshot = {
   gmStreakExpiresAt: number;
   hasDomain: boolean;
   boundDomain: string | null;
-  pairState: PairReserves | null;
-  lpBalanceRaw: bigint;
 };
 
 type MulticallCall = {
@@ -1289,10 +1287,7 @@ export async function fetchAccountProtocolSnapshot(
   }
 
   const job = (async (): Promise<AccountProtocolSnapshot> => {
-    const [useMc3, pairMeta] = await Promise.all([
-      isMulticall3Available(),
-      resolvePairMeta(EURC_ADDRESS),
-    ]);
+    const useMc3 = await isMulticall3Available();
 
     if (useMc3) {
       try {
@@ -1301,7 +1296,6 @@ export async function fetchAccountProtocolSnapshot(
         const vaultIface = new ethers.Interface(USDC_VAULT_ABI);
         const gmIface = new ethers.Interface(DAILY_GM_ABI);
         const ansIface = new ethers.Interface(ANS_ABI);
-        const pairIface = new ethers.Interface(PAIR_ABI);
 
         const calls: MulticallCall[] = [
           {
@@ -1316,25 +1310,7 @@ export async function fetchAccountProtocolSnapshot(
           },
         ];
 
-        const idxReserves = pairMeta ? calls.length : -1;
-        if (pairMeta) {
-          calls.push({
-            target: pairMeta.pairAddress,
-            allowFailure: true,
-            callData: pairIface.encodeFunctionData("getReserves", []),
-          });
-        }
-        const idxTotalSupply = pairMeta ? calls.length : -1;
-        if (pairMeta) {
-          calls.push({
-            target: pairMeta.pairAddress,
-            allowFailure: true,
-            callData: pairIface.encodeFunctionData("totalSupply", []),
-          });
-        }
-
         let idxWalletStart = -1;
-        let idxLpBal = -1;
         if (cleanWallet) {
           idxWalletStart = calls.length;
           calls.push(
@@ -1404,15 +1380,6 @@ export async function fetchAccountProtocolSnapshot(
               callData: ansIface.encodeFunctionData("resolveByAddress", [cleanWallet]),
             }
           );
-
-          if (pairMeta) {
-            idxLpBal = calls.length;
-            calls.push({
-              target: pairMeta.pairAddress,
-              allowFailure: true,
-              callData: pairIface.encodeFunctionData("balanceOf", [cleanWallet]),
-            });
-          }
         }
 
         const { result: rawResults, latencyMs } = await withArcRpcTimed(
@@ -1435,27 +1402,6 @@ export async function fetchAccountProtocolSnapshot(
         const blockNumber = Number(decodeUint(rawResults[0], mcIface, "getBlockNumber"));
         const blockTimestamp = Number(decodeUint(rawResults[1], mcIface, "getCurrentBlockTimestamp"));
 
-        let pairState: PairReserves | null = null;
-        if (pairMeta && idxReserves >= 0 && idxTotalSupply >= 0) {
-          const resEntry = rawResults[idxReserves];
-          const supEntry = rawResults[idxTotalSupply];
-          if (resEntry?.success && supEntry?.success) {
-            const decodedRes = pairIface.decodeFunctionResult("getReserves", resEntry.returnData);
-            const reserve0 = BigInt(decodedRes[0]);
-            const reserve1 = BigInt(decodedRes[1]);
-            const totalSupply = BigInt(pairIface.decodeFunctionResult("totalSupply", supEntry.returnData)[0]);
-            const token0IsEurc = pairMeta.token0.toLowerCase() === EURC_ADDRESS.toLowerCase();
-            pairState = {
-              pairAddress: pairMeta.pairAddress,
-              token0: pairMeta.token0,
-              reserveEurc: token0IsEurc ? reserve0 : reserve1,
-              reserveWusdc: token0IsEurc ? reserve1 : reserve0,
-              totalSupply,
-            };
-            pairCache = { eurc: EURC_ADDRESS.toLowerCase(), at: Date.now(), state: pairState };
-          }
-        }
-
         let nativeUsdcRaw = 0n;
         let eurcRaw = 0n;
         let usdcStakedRaw = 0n;
@@ -1469,7 +1415,6 @@ export async function fetchAccountProtocolSnapshot(
         let gmStreak = 0;
         let hasDomain = false;
         let boundDomain: string | null = null;
-        let lpBalanceRaw = 0n;
 
         if (cleanWallet && idxWalletStart >= 0) {
           nativeUsdcRaw = decodeUint(rawResults[idxWalletStart], mcIface, "getEthBalance");
@@ -1505,10 +1450,6 @@ export async function fetchAccountProtocolSnapshot(
               ansReverseMemo.set(cleanWallet.toLowerCase(), v.label);
             }
           }
-
-          if (idxLpBal >= 0) {
-            lpBalanceRaw = decodeUint(rawResults[idxLpBal], pairIface, "balanceOf");
-          }
         }
 
         const snapshot: AccountProtocolSnapshot = {
@@ -1532,8 +1473,6 @@ export async function fetchAccountProtocolSnapshot(
           gmStreakExpiresAt: gmLastCheckIn > 0 ? gmLastCheckIn + 172_800 : 0,
           hasDomain,
           boundDomain,
-          pairState,
-          lpBalanceRaw,
         };
         snapshotCache.set(cacheKey, { at: Date.now(), snapshot });
         return snapshot;
@@ -1552,9 +1491,8 @@ export async function fetchAccountProtocolSnapshot(
         const gm = new ethers.Contract(DAILY_GM_ADDRESS, DAILY_GM_ABI, provider);
         const ans = new ethers.Contract(ANS_CONTRACT_ADDRESS, ANS_ABI, provider);
 
-        const [block, pairState, walletTuple] = await Promise.all([
+        const [block, walletTuple] = await Promise.all([
           provider.getBlock("latest"),
-          fetchPairState(provider, EURC_ADDRESS, { force: options?.force }),
           cleanWallet
             ? Promise.allSettled([
                 provider.getBalance(cleanWallet),
@@ -1569,9 +1507,6 @@ export async function fetchAccountProtocolSnapshot(
                 gm.lastCheckIn(cleanWallet) as Promise<bigint>,
                 gm.getEffectiveStreak(cleanWallet) as Promise<bigint>,
                 ans.hasDomain(cleanWallet) as Promise<boolean>,
-                pairMeta
-                  ? (new ethers.Contract(pairMeta.pairAddress, PAIR_ABI, provider).balanceOf(cleanWallet) as Promise<bigint>)
-                  : Promise.resolve(0n),
               ])
             : Promise.resolve(null),
         ]);
@@ -1622,8 +1557,6 @@ export async function fetchAccountProtocolSnapshot(
           gmStreakExpiresAt: gmLastCheckIn > 0 ? gmLastCheckIn + 172_800 : 0,
           hasDomain,
           boundDomain,
-          pairState,
-          lpBalanceRaw: pickBig(walletTuple?.[12]),
         };
       },
       { signal: options?.signal }

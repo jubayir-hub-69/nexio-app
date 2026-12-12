@@ -9,10 +9,8 @@ export type AnalyticsTimeframeDays = 7 | 30;
 export type CurrentTreasuryBuckets = {
   walletUsdc6: bigint;
   vaultUsdc6: bigint;
-  lpUsdc6: bigint;
   walletEurc6: bigint;
   vaultEurc6: bigint;
-  lpEurc6: bigint;
 };
 
 export type DailyNetWorthPoint = {
@@ -24,13 +22,10 @@ export type DailyNetWorthPoint = {
   totalUsdFormatted: string;
   walletUsd6: bigint;
   vaultUsd6: bigint;
-  lpUsd6: bigint;
   walletUsdc6: bigint;
   vaultUsdc6: bigint;
-  lpUsdc6: bigint;
   walletEurc6: bigint;
   vaultEurc6: bigint;
-  lpEurc6: bigint;
   txCount: number;
   netFlowUsd6: bigint;
 };
@@ -118,13 +113,13 @@ function usd6ToNumber(usd6: bigint): number {
 
 /**
  * Mathematically reconstructs true daily end-of-day UTC Net Worth snapshots across `days`
- * by stepping backward from the verified live Wallet + Vault + LP balances using strictly
+ * by stepping backward from the verified live Wallet + Vault balances using strictly
  * on-chain `eth_getLogs` Transfer events:
  *
  *   PreviousBalance(day - 1) = CurrentBalance(day) - NetTransfers(day)
  *
- * Internal treasury movements (`vault_stake`, `vault_withdraw`, `lp_add`, `lp_remove`) shift
- * funds between Wallet and Vault/LP buckets without falsely inflating or deflating Total Net Worth.
+ * Internal treasury movements (`vault_stake`, `vault_withdraw`) shift
+ * funds between Wallet and Vault buckets without falsely inflating or deflating Total Net Worth.
  * ZERO synthetic noise or interpolated random points are ever inserted.
  */
 export function reconstructDailyNetWorthSeries(input: {
@@ -162,10 +157,8 @@ export function reconstructDailyNetWorthSeries(input: {
   // Mutable cursor starts at today's verified live balances
   let walletUsdc6 = current.walletUsdc6;
   let vaultUsdc6 = current.vaultUsdc6;
-  let lpUsdc6 = current.lpUsdc6;
   let walletEurc6 = current.walletEurc6;
   let vaultEurc6 = current.vaultEurc6;
-  let lpEurc6 = current.lpEurc6;
 
   const reversePoints: DailyNetWorthPoint[] = [];
 
@@ -173,7 +166,7 @@ export function reconstructDailyNetWorthSeries(input: {
     const dayFlows = flowsByDay.get(dayIdx) ?? [];
     const dayTxCount = uniqueTxHashesByDay.get(dayIdx)?.size ?? 0;
 
-    // Net external USD flow that happened on `dayIdx` (excluding internal wallet <-> vault/LP moves)
+    // Net external USD flow that happened on `dayIdx` (excluding internal wallet <-> vault moves)
     let netExternalUsdc6 = ZERO;
     let netExternalEurc6 = ZERO;
     for (const f of dayFlows) {
@@ -187,8 +180,7 @@ export function reconstructDailyNetWorthSeries(input: {
 
     const walletUsd6 = walletUsdc6 + eurcToUsd6(walletEurc6, eurcSpotOut6);
     const vaultUsd6 = vaultUsdc6 + eurcToUsd6(vaultEurc6, eurcSpotOut6);
-    const lpUsd6 = lpUsdc6 + eurcToUsd6(lpEurc6, eurcSpotOut6);
-    const totalUsd6 = walletUsd6 + vaultUsd6 + lpUsd6;
+    const totalUsd6 = walletUsd6 + vaultUsd6;
 
     reversePoints.push({
       dateKey: utcDateKeyFromDayIndex(dayIdx),
@@ -199,13 +191,10 @@ export function reconstructDailyNetWorthSeries(input: {
       totalUsdFormatted: formatExactUsdFrom6(totalUsd6),
       walletUsd6,
       vaultUsd6,
-      lpUsd6,
       walletUsdc6,
       vaultUsdc6,
-      lpUsdc6,
       walletEurc6,
       vaultEurc6,
-      lpEurc6,
       txCount: dayTxCount,
       netFlowUsd6,
     });
@@ -252,34 +241,14 @@ export function reconstructDailyNetWorthSeries(input: {
               vaultEurc6 += f.amount6;
             }
             break;
-          case "lp_add":
-            if (isUsdc) {
-              walletUsdc6 += f.amount6;
-              lpUsdc6 -= f.amount6;
-            } else {
-              walletEurc6 += f.amount6;
-              lpEurc6 -= f.amount6;
-            }
-            break;
-          case "lp_remove":
-            if (isUsdc) {
-              walletUsdc6 -= f.amount6;
-              lpUsdc6 += f.amount6;
-            } else {
-              walletEurc6 -= f.amount6;
-              lpEurc6 += f.amount6;
-            }
-            break;
         }
       }
 
       // Clamp buckets strictly at >= 0 to protect against minor native gas rounding
       walletUsdc6 = clampNonNegative(walletUsdc6);
       vaultUsdc6 = clampNonNegative(vaultUsdc6);
-      lpUsdc6 = clampNonNegative(lpUsdc6);
       walletEurc6 = clampNonNegative(walletEurc6);
       vaultEurc6 = clampNonNegative(vaultEurc6);
-      lpEurc6 = clampNonNegative(lpEurc6);
     }
   }
 

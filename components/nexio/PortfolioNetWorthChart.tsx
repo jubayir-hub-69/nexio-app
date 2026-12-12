@@ -83,7 +83,6 @@ function PortfolioChartTooltip({ active, payload, isDark }: CustomTooltipProps) 
   const point = active && payload && payload.length > 0 ? payload[0]?.payload : undefined;
   if (!point) return null;
 
-  const hasLp = point.lpUsd6 > ZERO;
   const hasNetFlow = point.netFlowUsd6 !== ZERO;
 
   return (
@@ -119,12 +118,6 @@ function PortfolioChartTooltip({ active, payload, isDark }: CustomTooltipProps) 
           <span className={isDark ? "text-slate-400" : "text-slate-600"}>Staked Vaults</span>
           <span>{formatExactUsdFrom6(point.vaultUsd6)}</span>
         </div>
-        {hasLp && (
-          <div className="flex items-center justify-between gap-4">
-            <span className={isDark ? "text-slate-400" : "text-slate-600"}>LP Pool</span>
-            <span>{formatExactUsdFrom6(point.lpUsd6)}</span>
-          </div>
-        )}
       </div>
 
       {point.txCount > 0 && (
@@ -164,10 +157,8 @@ export type PortfolioNetWorthChartProps = {
   balancesLoading: boolean;
   walletUsdc6: bigint;
   vaultUsdc6: bigint;
-  lpUsdc6: bigint;
   walletEurc6: bigint;
   vaultEurc6: bigint;
-  lpEurc6: bigint;
   eurcSpotOut6: bigint | null;
   chainNowSec: number;
   refreshVersion: number;
@@ -182,10 +173,8 @@ export function PortfolioNetWorthChart({
   balancesLoading,
   walletUsdc6,
   vaultUsdc6,
-  lpUsdc6,
   walletEurc6,
   vaultEurc6,
-  lpEurc6,
   eurcSpotOut6,
   chainNowSec,
   refreshVersion,
@@ -271,10 +260,10 @@ export function PortfolioNetWorthChart({
   }, [wallet, isArcMainnet, refreshVersion, manualReloadSeq]);
 
   const hasEurcExposure = useMemo(() => {
-    if (walletEurc6 > ZERO || vaultEurc6 > ZERO || lpEurc6 > ZERO) return true;
+    if (walletEurc6 > ZERO || vaultEurc6 > ZERO) return true;
     if (!flowHistory30D) return false;
     return flowHistory30D.flows.some((f) => f.tokenSymbol === "EURC");
-  }, [walletEurc6, vaultEurc6, lpEurc6, flowHistory30D]);
+  }, [walletEurc6, vaultEurc6, flowHistory30D]);
 
   const awaitingSpot = hasEurcExposure && eurcSpotOut6 === null;
 
@@ -296,10 +285,8 @@ export function PortfolioNetWorthChart({
       current: {
         walletUsdc6,
         vaultUsdc6,
-        lpUsdc6,
         walletEurc6,
         vaultEurc6,
-        lpEurc6,
       },
       eurcSpotOut6,
       flows: flowHistory30D.flows,
@@ -315,10 +302,8 @@ export function PortfolioNetWorthChart({
     chainNowSec,
     walletUsdc6,
     vaultUsdc6,
-    lpUsdc6,
     walletEurc6,
     vaultEurc6,
-    lpEurc6,
     eurcSpotOut6,
   ]);
 
@@ -479,7 +464,7 @@ export function PortfolioNetWorthChart({
             Connect Wallet for Live Net Worth Trajectory
           </div>
           <p className="text-xs font-medium text-slate-700 dark:text-slate-400 max-w-md mb-4">
-            Reconstructs daily UTC Wallet, Vault, and LP balances directly from Arc Mainnet on-chain logs with zero mock data.
+            Reconstructs daily UTC Wallet and Vault balances directly from Arc Mainnet on-chain logs with zero mock data.
           </p>
           <button
             type="button"

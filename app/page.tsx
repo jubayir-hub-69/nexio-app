@@ -22,53 +22,37 @@ import {
   EURC_DECIMALS,
   EURC_VAULT_ABI,
   EURC_VAULT_ADDRESS,
-  LP_DECIMALS,
   NATIVE_GAS_BUFFER,
   NATIVE_USDC_DECIMALS,
   NLP_DECIMALS,
-  PAIR_ABI,
-  POOL_SKEW_LIMIT_BPS,
-  ROUTER_ABI,
-  ROUTER_ADDRESS,
-  SLIPPAGE_PRESETS,
   USDC_ERC20_ADDRESS,
   USDC_VAULT_ABI,
   USDC_VAULT_ADDRESS,
   WUSDC_ADDRESS,
   WUSDC_DECIMALS,
-  applySlippage,
   batchResolveRecipients,
   computeUsdScaledVaultNlp18,
   decodeNexioError,
   ensureExactAllowance,
   fetchAccountProtocolSnapshot,
   fetchAddressBookContacts,
-  fetchPairState,
   formatDisplay,
   formatExact,
   formatPretty,
-  formatSharePercent,
   getArcReadProvider,
   getTxErrorMessage,
   invalidateAddressBookCache,
   invalidateAnsCache,
-  invalidatePairCache,
   invalidateSnapshotCache,
-  isAmountDraft,
   isDomainAvailable,
   isRpcTransportError,
   maxPoolUsdcSpend,
   parseAmount,
   parseStrictAmount,
-  poolPriceUsdPerEurc,
   poolUsdcFromNative,
   prepareAndSendTx,
-  priceDivergenceBps,
   resolveAddressToDomain,
   resolveDomainToAddress,
-  slippageLabel,
-  swapDeadline,
-  underlyingFromLp,
   validateAnsDomainInput,
   type AddressBookContact,
   type AllowanceStage,
@@ -76,7 +60,6 @@ import {
   type TxExecutionStage,
 } from "@/lib/contracts";
 import {
-  ACHSWAP_MAX_SLIPPAGE_BPS,
   SPOT_MAX_STALENESS_MS,
   isAbortError,
   isSpotRateFresh,
@@ -86,9 +69,7 @@ import {
   GM_TIERS,
   UNRANKED_GM_PROFILE,
   batchLimitForStreak,
-  daysUntilNextGmTier,
   gmTierForStreak,
-  nextGmTierForStreak,
   unlockedGmTierForStreak,
 } from "@/lib/gm-tiers";
 import {
@@ -114,7 +95,6 @@ import {
   HistoryEmptyIcon,
   HoloPassCard,
   LinkIcon,
-  LiquidityTelemetryBar,
   LockIcon,
   MoonIcon,
   OnChainSeal,
@@ -127,7 +107,7 @@ import {
   RadarSpinner,
   ReceiveArrowIcon,
   RefreshCwIcon,
-  ReserveSkewGauge,
+  SchedulePaymentModule,
   SearchIcon,
   SendArrowIcon,
   ShieldCheckIcon,
@@ -154,7 +134,7 @@ type TabId =
   | "overview"
   | "portfolio"
   | "swap"
-  | "lp"
+  | "schedule"
   | "dailygm"
   | "domains"
   | "trustpass"
@@ -165,7 +145,7 @@ const ALL_TABS: readonly { id: TabId; label: string; shortLabel: string; badge?:
   { id: "overview", label: "Dashboard", shortLabel: "Dashboard" },
   { id: "portfolio", label: "Portfolio & DeFi", shortLabel: "Portfolio", badge: "LIVE" },
   { id: "swap", label: "Nexio Swap", shortLabel: "Swap" },
-  { id: "lp", label: "Liquidity", shortLabel: "Liquidity", badge: "LP" },
+  { id: "schedule", label: "Schedule Payment", shortLabel: "Schedule", badge: "AUTO" },
   { id: "dailygm", label: "Daily GM", shortLabel: "Daily GM" },
   { id: "domains", label: "Nexio Domains", shortLabel: "Domains" },
   { id: "trustpass", label: "Nexio Pass", shortLabel: "Pass" },
@@ -177,7 +157,7 @@ const VALID_TABS = new Set<TabId>([
   "overview",
   "portfolio",
   "swap",
-  "lp",
+  "schedule",
   "dailygm",
   "domains",
   "trustpass",
@@ -224,6 +204,7 @@ function parseTabParam(raw: string | null): TabId {
   if (!raw) return "overview";
   const clean = raw.trim().toLowerCase();
   if (clean === "learn") return "docs";
+  if (clean === "payroll" || clean === "scheduler") return "schedule";
   if (VALID_TABS.has(clean as TabId)) return clean as TabId;
   return "overview";
 }
@@ -403,7 +384,6 @@ export default function Home() {
   const [eurcBalance, setEurcBalance] = useState("0.00");
   const [usdcBalanceRaw, setUsdcBalanceRaw] = useState<bigint>(ZERO);
   const [eurcBalanceRaw, setEurcBalanceRaw] = useState<bigint>(ZERO);
-  const [wusdcBalanceRaw, setWusdcBalanceRaw] = useState<bigint>(ZERO);
   const [balancesLoading, setBalancesLoading] = useState(false);
   const [balancesReady, setBalancesReady] = useState(false);
 
@@ -498,31 +478,9 @@ export default function Home() {
   >(undefined);
   const [sendInputFocused, setSendInputFocused] = useState(false);
 
-  // Liquidity (LP)
-  const [lpMode, setLpMode] = useState<"add" | "remove">("add");
-  const [lpUsdcInput, setLpUsdcInput] = useState("");
-  const [lpEurcInput, setLpEurcInput] = useState("");
-  const [lpLastEdited, setLpLastEdited] = useState<"usdc" | "eurc">("usdc");
-  const [lpRemoveInput, setLpRemoveInput] = useState("");
-  const [lpRemoveIsMax, setLpRemoveIsMax] = useState(false);
-  const [isLpLoading, setIsLpLoading] = useState(false);
-  const [lpBalance, setLpBalance] = useState("0.00");
-  const [lpBalanceRaw, setLpBalanceRaw] = useState<bigint>(ZERO);
-  const [lpSharePct, setLpSharePct] = useState("0");
-  const [lpPooledUsdc, setLpPooledUsdc] = useState("0.00");
-  const [lpPooledEurc, setLpPooledEurc] = useState("0.00");
-  const [lpPooledUsdcRaw, setLpPooledUsdcRaw] = useState<bigint>(ZERO);
-  const [lpPooledEurcRaw, setLpPooledEurcRaw] = useState<bigint>(ZERO);
-  const [poolReserveUsdc, setPoolReserveUsdc] = useState("0.00");
-  const [poolReserveEurc, setPoolReserveEurc] = useState("0.00");
-  const [poolReserveUsdcRaw, setPoolReserveUsdcRaw] = useState<bigint>(ZERO);
-  const [poolReserveEurcRaw, setPoolReserveEurcRaw] = useState<bigint>(ZERO);
-  const [lpPairAddress, setLpPairAddress] = useState("");
-  const [lpRemovePreviewUsdc, setLpRemovePreviewUsdc] = useState("");
-  const [lpRemovePreviewEurc, setLpRemovePreviewEurc] = useState("");
-  const [lpSlippageBps, setLpSlippageBps] = useState(100);
-  const [lpCustomSlippage, setLpCustomSlippage] = useState("");
-  const [showLpSlippage, setShowLpSlippage] = useState(false);
+  // Schedule Payment & Docs chapter focus
+  const [isScheduling, setIsScheduling] = useState(false);
+  const [docsFocusChapter, setDocsFocusChapter] = useState<string | undefined>(undefined);
 
   // Live On-Chain History + Session Memos
   const [historyEntries, setHistoryEntries] = useState<OnChainHistoryEntry[]>([]);
@@ -556,22 +514,19 @@ export default function Home() {
   const messageTimerRef = useRef<number | null>(null);
   const csvExportTimerRef = useRef<number | null>(null);
   const sendLockRef = useRef(false);
-  const lastLpQuoteKeyRef = useRef("");
   const autoCheckedPassWalletRef = useRef("");
 
   const isArcMainnet = chainId === ARC_CHAIN_ID;
   const chainLocked = Boolean(wallet) && chainId !== null && !isArcMainnet;
   const gmProfile = useMemo(() => gmTierForStreak(streak), [streak]);
   const unlockedTier = useMemo(() => unlockedGmTierForStreak(streak), [streak]);
-  const nextGmTier = useMemo(() => nextGmTierForStreak(streak), [streak]);
-  const daysToNextTier = useMemo(() => daysUntilNextGmTier(streak), [streak]);
   const verifiedIdentityDomain = passVerified && registeredDomain ? registeredDomain : "";
 
   // Sync mutable refs in effect (strictly compliant with react-hooks/refs)
   useEffect(() => {
     txBusyRef.current =
-      isSending || isVaultLoading || isSwapping || isLpLoading || isCheckingIn || isRegistering;
-  }, [isSending, isVaultLoading, isSwapping, isLpLoading, isCheckingIn, isRegistering]);
+      isSending || isVaultLoading || isSwapping || isScheduling || isCheckingIn || isRegistering;
+  }, [isSending, isVaultLoading, isSwapping, isScheduling, isCheckingIn, isRegistering]);
 
   useEffect(() => {
     walletRef.current = wallet;
@@ -679,6 +634,20 @@ export default function Home() {
     window.history.replaceState({}, document.title, nextHref);
   }, []);
 
+  const openDocsChapter = useCallback((chapterId: string) => {
+    setDocsFocusChapter(chapterId);
+    setIsSidebarOpen(false);
+    setSelectedTab("docs");
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", "docs");
+    url.hash = `#${chapterId}`;
+    const nextSearch = url.searchParams.toString();
+    const nextHref = `${url.pathname}${nextSearch ? `?${nextSearch}` : ""}${url.hash}`;
+    window.history.replaceState({}, document.title, nextHref);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
   // Close topmost modal or sidebar on Escape key
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -736,7 +705,6 @@ export default function Home() {
     setEurcBalance("0.00");
     setUsdcBalanceRaw(ZERO);
     setEurcBalanceRaw(ZERO);
-    setWusdcBalanceRaw(ZERO);
     setUsdcStakedBalance("0.00");
     setEurcStakedBalance("0.00");
     setUsdcStakedRaw(ZERO);
@@ -746,13 +714,6 @@ export default function Home() {
     setSnapshotEurcPendingNlp18(ZERO);
     setSnapshotEurcClaimedNlp18(ZERO);
     setSnapshotChainTs(0);
-    setLpBalance("0.00");
-    setLpBalanceRaw(ZERO);
-    setLpSharePct("0");
-    setLpPooledUsdc("0.00");
-    setLpPooledEurc("0.00");
-    setLpPooledUsdcRaw(ZERO);
-    setLpPooledEurcRaw(ZERO);
     setBalancesReady(false);
     setBalancesLoading(false);
     latestAppliedBlockRef.current = { wallet: "", blockNumber: 0 };
@@ -761,14 +722,8 @@ export default function Home() {
   const resetSessionState = useCallback(
     (options?: { keepWallet?: boolean }) => {
       clearOnChainBalancesOnly();
-      setPoolReserveUsdc("0.00");
-      setPoolReserveEurc("0.00");
-      setPoolReserveUsdcRaw(ZERO);
-      setPoolReserveEurcRaw(ZERO);
-      setLpPairAddress("");
       setTxLifecycle(null);
       setReceiptDrawerDismissed(false);
-      lastLpQuoteKeyRef.current = "";
       setStreak(0);
       setLastCheckInTime(0);
       setGmStreakExpiresAt(0);
@@ -802,12 +757,6 @@ export default function Home() {
       setAddressBookInitialRecipient(undefined);
       setSendInputFocused(false);
       addressBookGenRef.current += 1;
-      setLpUsdcInput("");
-      setLpEurcInput("");
-      setLpRemoveInput("");
-      setLpRemoveIsMax(false);
-      setLpRemovePreviewUsdc("");
-      setLpRemovePreviewEurc("");
       setRequestAmount("");
       setPaymentLink("");
       setDomainSearch("");
@@ -963,24 +912,9 @@ export default function Home() {
         }
         setLiveChainNowSec(effectiveTs);
 
-        if (snapshot.pairState) {
-          setLpPairAddress(snapshot.pairState.pairAddress);
-          setPoolReserveUsdcRaw(snapshot.pairState.reserveWusdc);
-          setPoolReserveEurcRaw(snapshot.pairState.reserveEurc);
-          setPoolReserveUsdc(formatPretty(snapshot.pairState.reserveWusdc, WUSDC_DECIMALS, 4));
-          setPoolReserveEurc(formatPretty(snapshot.pairState.reserveEurc, EURC_DECIMALS, 4));
-        } else {
-          setLpPairAddress("");
-          setPoolReserveUsdcRaw(ZERO);
-          setPoolReserveEurcRaw(ZERO);
-          setPoolReserveUsdc("0.00");
-          setPoolReserveEurc("0.00");
-        }
-
         if (targetWallet) {
           setUsdcBalanceRaw(snapshot.nativeUsdcRaw);
           setUsdcBalance(formatDisplay(snapshot.nativeUsdcRaw, NATIVE_USDC_DECIMALS, 2));
-          setWusdcBalanceRaw(poolUsdcFromNative(snapshot.nativeUsdcRaw));
 
           setEurcBalanceRaw(snapshot.eurcRaw);
           setEurcBalance(formatDisplay(snapshot.eurcRaw, EURC_DECIMALS, 2));
@@ -996,32 +930,6 @@ export default function Home() {
           setSnapshotEurcPendingNlp18(snapshot.eurcPendingNlp18);
           setSnapshotEurcClaimedNlp18(snapshot.eurcClaimedNlp18);
           setSnapshotChainTs(effectiveTs);
-
-          if (snapshot.pairState) {
-            setLpBalanceRaw(snapshot.lpBalanceRaw);
-            setLpBalance(formatPretty(snapshot.lpBalanceRaw, LP_DECIMALS, 8));
-            setLpSharePct(
-              formatSharePercent(snapshot.lpBalanceRaw, snapshot.pairState.totalSupply)
-            );
-            const underlying = underlyingFromLp(
-              snapshot.lpBalanceRaw,
-              snapshot.pairState.totalSupply,
-              snapshot.pairState.reserveWusdc,
-              snapshot.pairState.reserveEurc
-            );
-            setLpPooledUsdcRaw(underlying.wusdc);
-            setLpPooledEurcRaw(underlying.eurc);
-            setLpPooledUsdc(formatPretty(underlying.wusdc, WUSDC_DECIMALS, 6));
-            setLpPooledEurc(formatPretty(underlying.eurc, EURC_DECIMALS, 6));
-          } else {
-            setLpBalanceRaw(ZERO);
-            setLpBalance("0.00");
-            setLpSharePct("0");
-            setLpPooledUsdcRaw(ZERO);
-            setLpPooledEurcRaw(ZERO);
-            setLpPooledUsdc("0.00");
-            setLpPooledEurc("0.00");
-          }
 
           setStreak(snapshot.gmStreak);
           setLastCheckInTime(snapshot.gmLastCheckIn);
@@ -1418,11 +1326,7 @@ export default function Home() {
           }, 500);
         };
 
-        const trackedTokens = [
-          USDC_ERC20_ADDRESS,
-          EURC_ADDRESS,
-          ...(lpPairAddress && ethers.isAddress(lpPairAddress) ? [lpPairAddress] : []),
-        ];
+        const trackedTokens = [USDC_ERC20_ADDRESS, EURC_ADDRESS];
 
         const outFilter = { address: trackedTokens, topics: [transferTopic, padded] };
         const inFilter = { address: trackedTokens, topics: [transferTopic, null, padded] };
@@ -1458,7 +1362,7 @@ export default function Home() {
         }
       }
     };
-  }, [wallet, isArcMainnet, lpPairAddress, syncProtocolSnapshot, loadOnChainHistory]);
+  }, [wallet, isArcMainnet, syncProtocolSnapshot, loadOnChainHistory]);
 
   // Chain-Clock Driven 1s Ticker (Drives DailyGM 24h Cooldown, 48h Expiry & Real-Time NLP Accrual)
   useEffect(() => {
@@ -1630,11 +1534,6 @@ export default function Home() {
     eurcSpotOut > ZERO &&
     isSpotRateFresh(eurcSpotFetchedAt, SPOT_MAX_STALENESS_MS);
   const activeEurcSpotOut = spotFresh ? eurcSpotOut : null;
-  const eurcUsdRate = useMemo(() => {
-    if (!activeEurcSpotOut) return null;
-    const n = Number(ethers.formatUnits(activeEurcSpotOut, WUSDC_DECIMALS));
-    return Number.isFinite(n) && n > 0 ? n : null;
-  }, [activeEurcSpotOut]);
   const eurcRateLabel = activeEurcSpotOut
     ? formatPretty(activeEurcSpotOut, WUSDC_DECIMALS, 4)
     : null;
@@ -1643,14 +1542,12 @@ export default function Home() {
   const usdcWallet6 = poolUsdcFromNative(usdcBalanceRaw);
   const usdcCore6 = usdcWallet6 + usdcStakedRaw;
   const eurcCore6 = eurcBalanceRaw + eurcStakedRaw;
-  const usdcPosition6 = usdcCore6 + lpPooledUsdcRaw;
-  const eurcPositionRaw = eurcCore6 + lpPooledEurcRaw;
 
   const netWorth6 =
-    activeEurcSpotOut === null && eurcPositionRaw > ZERO
+    activeEurcSpotOut === null && eurcCore6 > ZERO
       ? null
-      : usdcPosition6 +
-        (activeEurcSpotOut === null ? ZERO : (eurcPositionRaw * activeEurcSpotOut) / UNIT_6);
+      : usdcCore6 +
+        (activeEurcSpotOut === null ? ZERO : (eurcCore6 * activeEurcSpotOut) / UNIT_6);
   const netWorthLabel = netWorth6 === null ? null : formatPretty(netWorth6, WUSDC_DECIMALS, 2);
 
   const usdcWalletUsdLabel = formatPretty(usdcWallet6, WUSDC_DECIMALS, 2);
@@ -1663,13 +1560,6 @@ export default function Home() {
     activeEurcSpotOut === null
       ? null
       : formatPretty((eurcStakedRaw * activeEurcSpotOut) / UNIT_6, WUSDC_DECIMALS, 2);
-  const lpTotalUsd6 =
-    lpPooledEurcRaw > ZERO && activeEurcSpotOut === null
-      ? null
-      : lpPooledUsdcRaw +
-        (activeEurcSpotOut === null ? ZERO : (lpPooledEurcRaw * activeEurcSpotOut) / UNIT_6);
-  const lpTotalUsdLabel =
-    lpTotalUsd6 === null ? null : formatPretty(lpTotalUsd6, WUSDC_DECIMALS, 2);
 
   // Real-Time Exact On-Chain NLP Accrual ($100 USD Staked = 10.00 NLP per 24h / 86,400s)
   const liveNlpDeltaSec =
@@ -1713,33 +1603,6 @@ export default function Home() {
   const claimedPtsLabel = formatPretty(claimedNlp18, NLP_DECIMALS, 2);
   const unclaimedPtsLabel = formatPretty(unclaimedNlp18, NLP_DECIMALS, 4);
   const lifetimePtsTelemetryLabel = formatPretty(lifetimeNlp18, NLP_DECIMALS, 6);
-
-  // LP Pool Skew Protection (applies to both existing reserves and initial empty-pool seeding)
-  const poolEurcUsd = poolPriceUsdPerEurc(poolReserveUsdcRaw, poolReserveEurcRaw);
-  const poolSkewBps =
-    poolEurcUsd !== null && eurcUsdRate !== null
-      ? priceDivergenceBps(poolEurcUsd, eurcUsdRate)
-      : null;
-  const poolSkewed = poolSkewBps !== null && poolSkewBps > POOL_SKEW_LIMIT_BPS;
-
-  const lpParsedUsdc = parseAmount(lpUsdcInput, WUSDC_DECIMALS);
-  const lpParsedEurc = parseAmount(lpEurcInput, EURC_DECIMALS);
-  const emptyPoolOpeningUsd =
-    poolEurcUsd === null && lpParsedUsdc && lpParsedEurc
-      ? poolPriceUsdPerEurc(lpParsedUsdc, lpParsedEurc)
-      : null;
-  const emptyPoolOpeningSkewBps =
-    emptyPoolOpeningUsd !== null && eurcUsdRate !== null
-      ? priceDivergenceBps(emptyPoolOpeningUsd, eurcUsdRate)
-      : null;
-  const emptyPoolSkewBlocked =
-    poolEurcUsd === null &&
-    Boolean(lpParsedUsdc && lpParsedEurc) &&
-    (eurcUsdRate === null ||
-      (emptyPoolOpeningSkewBps !== null && emptyPoolOpeningSkewBps > POOL_SKEW_LIMIT_BPS));
-
-  const addBlockedBySkew =
-    (poolEurcUsd !== null && (eurcUsdRate === null || poolSkewed)) || emptyPoolSkewBlocked;
 
   // ============================================================================
   // Network & Wallet Connection Actions
@@ -2811,7 +2674,6 @@ export default function Home() {
       }
 
       setVaultInput("");
-      invalidatePairCache();
       invalidateSnapshotCache(wallet);
       void syncProtocolSnapshot(wallet, { force: true });
       void loadOnChainHistory(wallet);
@@ -3040,25 +2902,21 @@ export default function Home() {
   };
 
   // ============================================================================
-  // Module 3 Helpers: Slippage Utility, Swap Refresh & Address Book Selection
+  // Module 3 & 4 Helpers: Swap Refresh, Schedule Refresh & Address Book
   // ============================================================================
-  const applyCustomSlippage = (
-    raw: string,
-    setter: (bps: number) => void,
-    maxBps = ACHSWAP_MAX_SLIPPAGE_BPS
-  ) => {
-    const n = Number(raw);
-    if (!Number.isFinite(n) || n <= 0) return;
-    setter(Math.max(1, Math.min(maxBps, Math.round(n * 100))));
-  };
-
-  const swapUsdcLabel = formatPretty(usdcWallet6, WUSDC_DECIMALS, 6);
-  const swapEurcLabel = formatPretty(eurcBalanceRaw, EURC_DECIMALS, 6);
-
   const handleSwapFinalized = useCallback(() => {
-    invalidatePairCache();
     if (walletRef.current) {
       invalidateSnapshotCache(walletRef.current);
+      void syncProtocolSnapshot(walletRef.current, { force: true });
+      void loadOnChainHistory(walletRef.current);
+    }
+  }, [syncProtocolSnapshot, loadOnChainHistory]);
+
+  const handleScheduleFinalized = useCallback(() => {
+    if (walletRef.current) {
+      invalidateSnapshotCache(walletRef.current);
+      invalidateStablecoinFlowCache(walletRef.current);
+      setAnalyticsRefreshVersion((v) => v + 1);
       void syncProtocolSnapshot(walletRef.current, { force: true });
       void loadOnChainHistory(walletRef.current);
     }
@@ -3131,694 +2989,6 @@ export default function Home() {
     },
     [isBatchMode, sendAddress]
   );
-
-  // ============================================================================
-  // Module 4: Liquidity (LP) — Add & Remove with 5% Live Spot Skew Guard
-  // ============================================================================
-  const fillLpUsdcMax = () => {
-    setLpLastEdited("usdc");
-    setLpUsdcInput(formatExact(usdcSpendable, WUSDC_DECIMALS));
-  };
-
-  const fillLpEurcMax = () => {
-    setLpLastEdited("eurc");
-    setLpEurcInput(formatExact(eurcBalanceRaw, EURC_DECIMALS));
-  };
-
-  const fillLpRemoveMax = () => {
-    setLpRemoveIsMax(true);
-    setLpRemoveInput(formatExact(lpBalanceRaw, LP_DECIMALS));
-  };
-
-  // Paired-side Add Liquidity Quote Sync
-  useEffect(() => {
-    if (lpMode !== "add") return;
-    const source = lpLastEdited === "usdc" ? lpUsdcInput : lpEurcInput;
-    if (!source.trim() || isAmountDraft(source)) return;
-
-    const parsed = parseAmount(source, lpLastEdited === "usdc" ? WUSDC_DECIMALS : EURC_DECIMALS);
-    if (!parsed || parsed <= ZERO) return;
-
-    const quoteKey = `${lpLastEdited}:${parsed.toString()}`;
-    if (quoteKey === lastLpQuoteKeyRef.current) return;
-
-    let cancelled = false;
-    const timer = window.setTimeout(async () => {
-      try {
-        const pairState = await fetchPairState(undefined, EURC_ADDRESS);
-        if (!pairState || pairState.reserveWusdc <= ZERO || pairState.reserveEurc <= ZERO) return;
-
-        const router = new ethers.Contract(ROUTER_ADDRESS, ROUTER_ABI, getArcReadProvider());
-        if (lpLastEdited === "usdc") {
-          const quotedEurc = (await router.quote(
-            parsed,
-            pairState.reserveWusdc,
-            pairState.reserveEurc
-          )) as bigint;
-          if (!cancelled) {
-            lastLpQuoteKeyRef.current = quoteKey;
-            setLpEurcInput(formatExact(quotedEurc, EURC_DECIMALS));
-          }
-        } else {
-          const quotedUsdc = (await router.quote(
-            parsed,
-            pairState.reserveEurc,
-            pairState.reserveWusdc
-          )) as bigint;
-          if (!cancelled) {
-            lastLpQuoteKeyRef.current = quoteKey;
-            setLpUsdcInput(formatExact(quotedUsdc, WUSDC_DECIMALS));
-          }
-        }
-      } catch {
-        // non-blocking quote sync
-      }
-    }, 250);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [lpUsdcInput, lpEurcInput, lpLastEdited, lpMode]);
-
-  // Remove Liquidity Underlying Preview
-  useEffect(() => {
-    if (lpMode !== "remove" || !lpRemoveInput.trim()) return;
-    const lpAmount = lpRemoveIsMax ? lpBalanceRaw : parseAmount(lpRemoveInput, LP_DECIMALS);
-    if (!lpAmount || lpAmount <= ZERO) return;
-
-    let cancelled = false;
-    const timer = window.setTimeout(async () => {
-      try {
-        const pairState = await fetchPairState(undefined, EURC_ADDRESS);
-        if (!pairState || cancelled) return;
-        const underlying = underlyingFromLp(
-          lpAmount,
-          pairState.totalSupply,
-          pairState.reserveWusdc,
-          pairState.reserveEurc
-        );
-        setLpRemovePreviewUsdc(formatPretty(underlying.wusdc, WUSDC_DECIMALS, 6));
-        setLpRemovePreviewEurc(formatPretty(underlying.eurc, EURC_DECIMALS, 6));
-      } catch {
-        // keep last preview
-      }
-    }, 200);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [lpRemoveInput, lpMode, lpRemoveIsMax, lpBalanceRaw]);
-
-  const lpUsdcStrict = useMemo(
-    () => parseStrictAmount(lpUsdcInput, WUSDC_DECIMALS),
-    [lpUsdcInput]
-  );
-  const lpEurcStrict = useMemo(
-    () => parseStrictAmount(lpEurcInput, EURC_DECIMALS),
-    [lpEurcInput]
-  );
-  const lpAddValidInputs =
-    lpUsdcStrict.ok && lpUsdcStrict.value > ZERO && lpEurcStrict.ok && lpEurcStrict.value > ZERO;
-  const lpAddInsufficient =
-    lpAddValidInputs &&
-    (lpUsdcStrict.value > usdcSpendable || lpEurcStrict.value > eurcBalanceRaw);
-
-  const lpRemoveStrict = useMemo(
-    () => parseStrictAmount(lpRemoveInput, LP_DECIMALS),
-    [lpRemoveInput]
-  );
-  const lpRemoveAmountRaw = lpRemoveIsMax
-    ? lpBalanceRaw
-    : lpRemoveStrict.ok
-      ? lpRemoveStrict.value
-      : null;
-  const lpRemoveInsufficient =
-    lpRemoveAmountRaw !== null && lpRemoveAmountRaw > ZERO && lpRemoveAmountRaw > lpBalanceRaw;
-
-  const handleAddLiquidity = async () => {
-    if (!wallet) {
-      showMessage("Connect wallet first.");
-      return;
-    }
-    if (!lpUsdcStrict.ok || lpUsdcStrict.value <= ZERO) {
-      showMessage(lpUsdcStrict.ok ? "Enter a valid USDC amount." : lpUsdcStrict.error);
-      return;
-    }
-    if (!lpEurcStrict.ok || lpEurcStrict.value <= ZERO) {
-      showMessage(lpEurcStrict.ok ? "Enter a valid EURC amount." : lpEurcStrict.error);
-      return;
-    }
-
-    if (!isArcMainnet) {
-      showMessage(`Switching to ${ARC_NETWORK_LABEL}...`);
-      const switched = await switchToArcMainnet();
-      if (!switched) {
-        showMessage(`Switch to ${ARC_NETWORK_LABEL} (5042) manually.`);
-        return;
-      }
-    }
-
-    setIsLpLoading(true);
-    setReceiptDrawerDismissed(false);
-    const opId = `lp-add-${Date.now()}`;
-
-    try {
-      const ethereum = getEthereum();
-      if (!ethereum) throw new Error("Wallet provider not found.");
-
-      const [pairState, spotSnap] = await Promise.all([
-        fetchPairState(undefined, EURC_ADDRESS, { force: true }),
-        requestOneUnitSpotSnapshot({
-          tokenIn: EURC_ADDRESS,
-          tokenOut: WUSDC_ADDRESS,
-          decimals: EURC_DECIMALS,
-          chainId: ARC_CHAIN_ID,
-          maxAgeMs: SPOT_MAX_STALENESS_MS,
-        }),
-      ]);
-
-      if (!pairState) {
-        showMessage("USDC/EURC liquidity pair not found on Factory.");
-        return;
-      }
-
-      const freshEurcUsd =
-        spotSnap && !spotSnap.expired && spotSnap.amountOut > ZERO
-          ? Number(ethers.formatUnits(spotSnap.amountOut, WUSDC_DECIMALS))
-          : null;
-      if (spotSnap && !spotSnap.expired && spotSnap.amountOut > ZERO) {
-        setEurcSpotOut(spotSnap.amountOut);
-        setEurcSpotFetchedAt(spotSnap.fetchedAt);
-      }
-
-      const poolEmpty = pairState.reserveWusdc <= ZERO || pairState.reserveEurc <= ZERO;
-      if (!poolEmpty) {
-        const freshPoolPrice = poolPriceUsdPerEurc(
-          pairState.reserveWusdc,
-          pairState.reserveEurc
-        );
-        const freshSkew =
-          freshPoolPrice !== null && freshEurcUsd !== null
-            ? priceDivergenceBps(freshPoolPrice, freshEurcUsd)
-            : null;
-        if (
-          freshEurcUsd === null ||
-          freshSkew === null ||
-          freshSkew > POOL_SKEW_LIMIT_BPS
-        ) {
-          showMessage(
-            "Add liquidity blocked: pool price diverges >5% from live market EURC spot, or spot quote is unavailable."
-          );
-          return;
-        }
-      } else {
-        const openingPrice = poolPriceUsdPerEurc(lpUsdcStrict.value, lpEurcStrict.value);
-        const openingSkew =
-          openingPrice !== null && freshEurcUsd !== null
-            ? priceDivergenceBps(openingPrice, freshEurcUsd)
-            : null;
-        if (
-          freshEurcUsd === null ||
-          openingSkew === null ||
-          openingSkew > POOL_SKEW_LIMIT_BPS
-        ) {
-          showMessage(
-            "Initial pool seeding blocked: deposit ratio must be within 5% of live market EURC spot."
-          );
-          return;
-        }
-      }
-
-      let amountUsdc = lpUsdcStrict.value;
-      let amountEurc = lpEurcStrict.value;
-
-      if (!poolEmpty) {
-        const routerRead = new ethers.Contract(
-          ROUTER_ADDRESS,
-          ROUTER_ABI,
-          getArcReadProvider()
-        );
-        if (lpLastEdited === "usdc") {
-          const quotedEurc = (await routerRead.quote(
-            amountUsdc,
-            pairState.reserveWusdc,
-            pairState.reserveEurc
-          )) as bigint;
-          const minAllowedEurc = applySlippage(lpEurcStrict.value, lpSlippageBps);
-          const maxAllowedEurc =
-            lpEurcStrict.value +
-            (lpEurcStrict.value * BigInt(lpSlippageBps)) / 10_000n;
-          if (quotedEurc < minAllowedEurc || quotedEurc > maxAllowedEurc) {
-            setLpEurcInput(formatExact(quotedEurc, EURC_DECIMALS));
-            showMessage("Pool reserves shifted; updated EURC amount. Review and confirm again.");
-            return;
-          }
-          amountEurc = quotedEurc;
-        } else {
-          const quotedUsdc = (await routerRead.quote(
-            amountEurc,
-            pairState.reserveEurc,
-            pairState.reserveWusdc
-          )) as bigint;
-          const minAllowedUsdc = applySlippage(lpUsdcStrict.value, lpSlippageBps);
-          const maxAllowedUsdc =
-            lpUsdcStrict.value +
-            (lpUsdcStrict.value * BigInt(lpSlippageBps)) / 10_000n;
-          if (quotedUsdc < minAllowedUsdc || quotedUsdc > maxAllowedUsdc) {
-            setLpUsdcInput(formatExact(quotedUsdc, WUSDC_DECIMALS));
-            showMessage("Pool reserves shifted; updated USDC amount. Review and confirm again.");
-            return;
-          }
-          amountUsdc = quotedUsdc;
-        }
-      }
-
-      if (amountUsdc > usdcSpendable) {
-        showMessage("Insufficient USDC balance after the 0.005 gas buffer.");
-        return;
-      }
-      if (amountEurc > eurcBalanceRaw) {
-        showMessage("Insufficient EURC balance.");
-        return;
-      }
-
-      const provider = new ethers.BrowserProvider(ethereum);
-      const signer = await provider.getSigner();
-      const owner = ethers.getAddress(await signer.getAddress());
-
-      const eurcRead = new ethers.Contract(EURC_ADDRESS, ERC20_ABI, provider);
-      const usdcRead = new ethers.Contract(WUSDC_ADDRESS, ERC20_ABI, provider);
-      const [eurcAllowance, usdcAllowance] = await Promise.all([
-        eurcRead.allowance(owner, ROUTER_ADDRESS) as Promise<bigint>,
-        usdcRead.allowance(owner, ROUTER_ADDRESS) as Promise<bigint>,
-      ]);
-
-      const needEurcApprove = eurcAllowance < amountEurc;
-      const needUsdcApprove = usdcAllowance < amountUsdc;
-
-      const steps: TxStepItem[] = [
-        ...(needEurcApprove
-          ? [
-              {
-                id: "lp-approve-eurc",
-                title: "Approve EURC for V2 Router",
-                spender: ROUTER_ADDRESS,
-                status: "upcoming" as TxStepStatus,
-              },
-            ]
-          : []),
-        ...(needUsdcApprove
-          ? [
-              {
-                id: "lp-approve-usdc",
-                title: "Approve USDC for V2 Router",
-                spender: ROUTER_ADDRESS,
-                status: "upcoming" as TxStepStatus,
-              },
-            ]
-          : []),
-        {
-          id: "lp-add-exec",
-          title: "Supply USDC / EURC Liquidity",
-          subtitle: `${formatPretty(amountUsdc, WUSDC_DECIMALS, 4)} USDC + ${formatPretty(
-            amountEurc,
-            EURC_DECIMALS,
-            4
-          )} EURC`,
-          status: "upcoming" as TxStepStatus,
-        },
-      ];
-
-      const summary = `${formatPretty(amountUsdc, WUSDC_DECIMALS, 4)} USDC + ${formatPretty(
-        amountEurc,
-        EURC_DECIMALS,
-        4
-      )} EURC`;
-
-      const syncState = (extra?: Partial<TxLifecycleState>) => {
-        setTxLifecycle({
-          id: opId,
-          operationTitle: "Add Liquidity",
-          amountSummary: summary,
-          steps: [...steps],
-          explorerUrl: ARC_EXPLORER,
-          chainId: ARC_CHAIN_ID,
-          ...extra,
-        });
-      };
-
-      syncState();
-
-      let cursor = 0;
-      if (needEurcApprove) {
-        const idx = cursor++;
-        await ensureExactAllowance({
-          signer,
-          tokenAddress: EURC_ADDRESS,
-          spender: ROUTER_ADDRESS,
-          requiredAmount: amountEurc,
-          owner,
-          onStage: (st) => {
-            steps[idx] = { ...steps[idx], status: mapStageToStepStatus(st) };
-            syncState();
-          },
-          onApproveHash: (h) => {
-            steps[idx] = { ...steps[idx], txHash: h, status: "confirming_block" };
-            syncState();
-          },
-        });
-        steps[idx] = { ...steps[idx], status: "completed" };
-        syncState();
-      }
-
-      if (needUsdcApprove) {
-        const idx = cursor++;
-        await ensureExactAllowance({
-          signer,
-          tokenAddress: WUSDC_ADDRESS,
-          spender: ROUTER_ADDRESS,
-          requiredAmount: amountUsdc,
-          owner,
-          onStage: (st) => {
-            steps[idx] = { ...steps[idx], status: mapStageToStepStatus(st) };
-            syncState();
-          },
-          onApproveHash: (h) => {
-            steps[idx] = { ...steps[idx], txHash: h, status: "confirming_block" };
-            syncState();
-          },
-        });
-        steps[idx] = { ...steps[idx], status: "completed" };
-        syncState();
-      }
-
-      const addIdx = cursor;
-      const routerIface = new ethers.Interface(ROUTER_ABI);
-      const addData = routerIface.encodeFunctionData("addLiquidity", [
-        WUSDC_ADDRESS,
-        EURC_ADDRESS,
-        amountUsdc,
-        amountEurc,
-        applySlippage(amountUsdc, lpSlippageBps),
-        applySlippage(amountEurc, lpSlippageBps),
-        owner,
-        swapDeadline(),
-      ]);
-
-      const { hash, receipt } = await prepareAndSendTx(
-        signer,
-        { to: ROUTER_ADDRESS, data: addData, value: ZERO },
-        {
-          label: "V2 Liquidity Router",
-          onStage: (st) => {
-            steps[addIdx] = { ...steps[addIdx], status: mapStageToStepStatus(st) };
-            syncState();
-          },
-          onHash: (h) => {
-            steps[addIdx] = { ...steps[addIdx], txHash: h, status: "confirming_block" };
-            syncState({ txHash: h });
-          },
-        }
-      );
-
-      steps[addIdx] = { ...steps[addIdx], txHash: hash, status: "completed" };
-      syncState({
-        confirmed: true,
-        txHash: hash,
-        blockNumber: receipt?.blockNumber ?? null,
-      });
-
-      showMessage("Liquidity supplied on Arc Mainnet.");
-      setLpUsdcInput("");
-      setLpEurcInput("");
-      lastLpQuoteKeyRef.current = "";
-      invalidatePairCache();
-      invalidateSnapshotCache(wallet);
-      void syncProtocolSnapshot(wallet, { force: true });
-      void loadOnChainHistory(wallet);
-    } catch (error) {
-      if (isUserWalletRejection(error)) {
-        setTxLifecycle(null);
-        showMessage("Add liquidity rejected in wallet.");
-      } else {
-        const msg = getTxErrorMessage(error);
-        setTxLifecycle((prev) =>
-          prev
-            ? {
-                ...prev,
-                failed: true,
-                errorMessage: msg,
-                steps: prev.steps.map((s) =>
-                  s.status === "simulating" ||
-                  s.status === "awaiting_wallet" ||
-                  s.status === "confirming_block"
-                    ? { ...s, status: "failed" }
-                    : s
-                ),
-              }
-            : null
-        );
-        showMessage(msg);
-      }
-    } finally {
-      setIsLpLoading(false);
-    }
-  };
-
-  const handleRemoveLiquidity = async () => {
-    if (!wallet) {
-      showMessage("Connect wallet first.");
-      return;
-    }
-    const liquidity = lpRemoveIsMax
-      ? lpBalanceRaw
-      : lpRemoveStrict.ok
-        ? lpRemoveStrict.value
-        : null;
-    if (!liquidity || liquidity <= ZERO) {
-      showMessage(
-        !lpRemoveIsMax && !lpRemoveStrict.ok
-          ? lpRemoveStrict.error
-          : "Enter an LP amount to remove."
-      );
-      return;
-    }
-    if (liquidity > lpBalanceRaw) {
-      showMessage("Insufficient LP token balance.");
-      return;
-    }
-    if (usdcBalanceRaw <= ZERO) {
-      showMessage("Insufficient native USDC to pay Arc Mainnet gas.");
-      return;
-    }
-
-    if (!isArcMainnet) {
-      showMessage(`Switching to ${ARC_NETWORK_LABEL}...`);
-      const switched = await switchToArcMainnet();
-      if (!switched) {
-        showMessage(`Switch to ${ARC_NETWORK_LABEL} (5042) manually.`);
-        return;
-      }
-    }
-
-    setIsLpLoading(true);
-    setReceiptDrawerDismissed(false);
-    const opId = `lp-remove-${Date.now()}`;
-
-    try {
-      const ethereum = getEthereum();
-      if (!ethereum) throw new Error("Wallet provider not found.");
-      const provider = new ethers.BrowserProvider(ethereum);
-      const signer = await provider.getSigner();
-      const owner = ethers.getAddress(await signer.getAddress());
-
-      const pairState = await fetchPairState(undefined, EURC_ADDRESS, { force: true });
-      if (!pairState) {
-        showMessage("Liquidity pair not found.");
-        return;
-      }
-
-      const underlying = underlyingFromLp(
-        liquidity,
-        pairState.totalSupply,
-        pairState.reserveWusdc,
-        pairState.reserveEurc
-      );
-
-      const pairRead = new ethers.Contract(pairState.pairAddress, PAIR_ABI, provider);
-      const lpAllowance = (await pairRead.allowance(owner, ROUTER_ADDRESS)) as bigint;
-      const needLpApprove = lpAllowance < liquidity;
-
-      const estSummary = `~${formatPretty(underlying.wusdc, WUSDC_DECIMALS, 4)} USDC + ${formatPretty(
-        underlying.eurc,
-        EURC_DECIMALS,
-        4
-      )} EURC`;
-
-      const steps: TxStepItem[] = [
-        ...(needLpApprove
-          ? [
-              {
-                id: "lp-approve-pair",
-                title: "Approve LP Tokens for Router",
-                spender: ROUTER_ADDRESS,
-                status: "upcoming" as TxStepStatus,
-              },
-            ]
-          : []),
-        {
-          id: "lp-remove-exec",
-          title: "Withdraw Underlying USDC & EURC",
-          subtitle: estSummary,
-          status: "upcoming" as TxStepStatus,
-        },
-      ];
-
-      const syncState = (extra?: Partial<TxLifecycleState>) => {
-        setTxLifecycle({
-          id: opId,
-          operationTitle: "Remove Liquidity",
-          amountSummary: estSummary,
-          steps: [...steps],
-          explorerUrl: ARC_EXPLORER,
-          chainId: ARC_CHAIN_ID,
-          ...extra,
-        });
-      };
-
-      syncState();
-
-      if (needLpApprove) {
-        await ensureExactAllowance({
-          signer,
-          tokenAddress: pairState.pairAddress,
-          spender: ROUTER_ADDRESS,
-          requiredAmount: liquidity,
-          owner,
-          onStage: (st) => {
-            steps[0] = { ...steps[0], status: mapStageToStepStatus(st) };
-            syncState();
-          },
-          onApproveHash: (h) => {
-            steps[0] = { ...steps[0], txHash: h, status: "confirming_block" };
-            syncState();
-          },
-        });
-        steps[0] = { ...steps[0], status: "completed" };
-        syncState();
-      }
-
-      const remIdx = steps.length - 1;
-      const routerIface = new ethers.Interface(ROUTER_ABI);
-      const remData = routerIface.encodeFunctionData("removeLiquidity", [
-        WUSDC_ADDRESS,
-        EURC_ADDRESS,
-        liquidity,
-        applySlippage(underlying.wusdc, lpSlippageBps),
-        applySlippage(underlying.eurc, lpSlippageBps),
-        owner,
-        swapDeadline(),
-      ]);
-
-      const { hash, receipt } = await prepareAndSendTx(
-        signer,
-        { to: ROUTER_ADDRESS, data: remData, value: ZERO },
-        {
-          label: "V2 Liquidity Router",
-          onStage: (st) => {
-            steps[remIdx] = { ...steps[remIdx], status: mapStageToStepStatus(st) };
-            syncState();
-          },
-          onHash: (h) => {
-            steps[remIdx] = { ...steps[remIdx], txHash: h, status: "confirming_block" };
-            syncState({ txHash: h });
-          },
-        }
-      );
-
-      let actualUsdc = underlying.wusdc;
-      let actualEurc = underlying.eurc;
-      if (receipt?.logs?.length) {
-        const ercIface = new ethers.Interface(ERC20_ABI);
-        let sumU = ZERO;
-        let sumE = ZERO;
-        for (const log of receipt.logs) {
-          try {
-            const parsed = ercIface.parseLog({ topics: [...log.topics], data: log.data });
-            if (parsed?.name === "Transfer") {
-              const toAddr = String(parsed.args[1]).toLowerCase();
-              const val = BigInt(parsed.args[2]);
-              if (toAddr === owner.toLowerCase()) {
-                if (log.address.toLowerCase() === WUSDC_ADDRESS.toLowerCase()) sumU += val;
-                if (log.address.toLowerCase() === EURC_ADDRESS.toLowerCase()) sumE += val;
-              }
-            }
-          } catch {
-            // non-ERC20 log
-          }
-        }
-        if (sumU > ZERO) actualUsdc = sumU;
-        if (sumE > ZERO) actualEurc = sumE;
-      }
-
-      const finalSummary = `+${formatPretty(actualUsdc, WUSDC_DECIMALS, 6)} USDC / +${formatPretty(
-        actualEurc,
-        EURC_DECIMALS,
-        6
-      )} EURC`;
-
-      steps[remIdx] = {
-        ...steps[remIdx],
-        subtitle: finalSummary,
-        txHash: hash,
-        status: "completed",
-      };
-      syncState({
-        amountSummary: finalSummary,
-        confirmed: true,
-        txHash: hash,
-        blockNumber: receipt?.blockNumber ?? null,
-      });
-
-      showMessage("Liquidity withdrawn on Arc Mainnet.");
-      setLpRemoveInput("");
-      setLpRemoveIsMax(false);
-      setLpRemovePreviewUsdc("");
-      setLpRemovePreviewEurc("");
-      invalidatePairCache();
-      invalidateSnapshotCache(wallet);
-      void syncProtocolSnapshot(wallet, { force: true });
-      void loadOnChainHistory(wallet);
-    } catch (error) {
-      if (isUserWalletRejection(error)) {
-        setTxLifecycle(null);
-        showMessage("Remove liquidity rejected in wallet.");
-      } else {
-        const msg = getTxErrorMessage(error);
-        setTxLifecycle((prev) =>
-          prev
-            ? {
-                ...prev,
-                failed: true,
-                errorMessage: msg,
-                steps: prev.steps.map((s) =>
-                  s.status === "simulating" ||
-                  s.status === "awaiting_wallet" ||
-                  s.status === "confirming_block"
-                    ? { ...s, status: "failed" }
-                    : s
-                ),
-              }
-            : null
-        );
-        showMessage(msg);
-      }
-    } finally {
-      setIsLpLoading(false);
-    }
-  };
 
   // ============================================================================
   // Module 5: Daily GM Check-In (24h Cooldown + 48h Consecutive Streak Window)
@@ -5487,13 +4657,13 @@ export default function Home() {
               </h1>
               <p className={`mt-1 max-w-2xl text-sm ${tc.textMuted}`}>
                 {selectedTab === "portfolio"
-                  ? "Unified wallet balances, automated yield vaults, liquidity positions, and live market spot valuation."
+                  ? "Unified wallet balances, automated yield vaults, and live market spot valuation."
                   : selectedTab === "swap"
-                    ? "Institutional USDC/EURC routing engine with consecutive Daily GM streak fee discounts."
-                    : selectedTab === "lp"
-                      ? "USDC/EURC liquidity pool reserves. Deposits lock above a 5% skew from live market spot; withdrawals stay open."
+                    ? "Institutional Arc Mainnet token routing engine with consecutive Daily GM streak fee discounts."
+                    : selectedTab === "schedule"
+                      ? "Non-custodial on-chain scheduled payments and automated recurring company payroll."
                       : selectedTab === "dailygm"
-                        ? "Consecutive 24-hour check-ins (48-hour reset window) unlocking 30D, 90D, and 180D VIP protocol tiers."
+                        ? "Daily 24-hour on-chain check-in unlocking fee discounts and higher batch limits."
                         : selectedTab === "domains"
                           ? "Permanent 1-wallet-1-domain .nex identity registry with instant forward and reverse lookup."
                           : selectedTab === "trustpass"
@@ -5638,7 +4808,7 @@ export default function Home() {
                   <span
                     className={`text-xs font-extrabold tracking-widest uppercase mb-3 ${tc.textMuted}`}
                   >
-                    Total Net Worth (Wallet + Vaults + LP)
+                    Total Net Worth (Wallet + Vaults)
                   </span>
                   <div className={`text-4xl sm:text-6xl font-black tracking-tight mb-2 ${tc.textMain}`}>
                     <AnimatedNumber
@@ -5666,10 +4836,8 @@ export default function Home() {
                 balancesLoading={balancesLoading}
                 walletUsdc6={usdcWallet6}
                 vaultUsdc6={usdcStakedRaw}
-                lpUsdc6={lpPooledUsdcRaw}
                 walletEurc6={eurcBalanceRaw}
                 vaultEurc6={eurcStakedRaw}
-                lpEurc6={lpPooledEurcRaw}
                 eurcSpotOut6={activeEurcSpotOut}
                 chainNowSec={liveChainNowSec}
                 refreshVersion={analyticsRefreshVersion}
@@ -6026,7 +5194,7 @@ export default function Home() {
                 )}
               </div>
 
-              {/* Asset Breakdown (Includes LP Underlying — Zero Synthetic Formulas) */}
+              {/* Asset Breakdown (Wallet + Vaults — Zero Synthetic Formulas) */}
               <div className={`p-6 sm:p-8 rounded-[2rem] border ${tc.solidCardBg}`}>
                 <span
                   className={`text-xs font-extrabold tracking-widest uppercase mb-5 block ${tc.textMuted}`}
@@ -6101,7 +5269,7 @@ export default function Home() {
                     </div>
                   </div>
 
-                  <div className="flex justify-between items-center pb-3.5 border-b border-slate-300 dark:border-white/10">
+                  <div className="flex justify-between items-center">
                     <div className="flex items-center gap-3">
                       <span className="w-2.5 h-2.5 rounded-full border-2 border-emerald-600 dark:border-emerald-500" />
                       <div>
@@ -6122,30 +5290,6 @@ export default function Home() {
                       </div>
                     </div>
                   </div>
-
-                  <div className="flex justify-between items-center">
-                    <div className="flex items-center gap-3">
-                      <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 dark:bg-sky-400" />
-                      <div>
-                        <div className={`text-sm sm:text-base font-black ${tc.textMain}`}>
-                          USDC / EURC LP Pool
-                        </div>
-                        <div className={`nx-num text-[11px] font-semibold ${tc.textMuted}`}>
-                          {lpBalanceRaw > ZERO
-                            ? `${lpPooledUsdc} USDC + ${lpPooledEurc} EURC (${lpSharePct}% share)`
-                            : "No active V2 LP tokens"}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="nx-num text-right">
-                      <div className={`text-base sm:text-lg font-black ${tc.textMain}`}>
-                        {lpBalance} LP
-                      </div>
-                      <div className={`text-xs font-semibold ${tc.textMuted}`}>
-                        {lpTotalUsdLabel === null ? "…" : `$${lpTotalUsdLabel}`}
-                      </div>
-                    </div>
-                  </div>
                 </div>
               </div>
 
@@ -6154,13 +5298,11 @@ export default function Home() {
                 <span
                   className={`text-xs font-extrabold tracking-widest uppercase mb-4 block ${tc.textMuted}`}
                 >
-                  Capital Allocation (Wallet + Staked + LP)
+                  Capital Allocation (Wallet + Staked)
                 </span>
                 <PortfolioAllocationBar
                   usdcTotal6={usdcCore6}
                   eurcTotal6={eurcCore6}
-                  lpUsdc6={lpPooledUsdcRaw}
-                  lpEurc6={lpPooledEurcRaw}
                   eurcSpotOut={activeEurcSpotOut}
                 />
               </div>
@@ -6194,435 +5336,39 @@ export default function Home() {
           )}
 
           {/* ================================================================
-           * TAB 4: LIQUIDITY (LP)
+           * TAB 4: SCHEDULE PAYMENT (AUTOMATED ON-CHAIN PAYROLL & TRANSFERS)
            * ============================================================== */}
-          {selectedTab === "lp" && (
-            <div className="nx-enter w-full max-w-lg mx-auto">
-              <div className={`p-5 sm:p-7 rounded-[2rem] border ${tc.solidCardBg}`}>
-                <div className="flex items-start justify-between gap-3 mb-5">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className={`text-2xl sm:text-3xl font-black tracking-tight ${tc.textMain}`}>
-                        Liquidity
-                      </h2>
-                      {streak >= 180 && (
-                        <span className="rounded-full border border-amber-600/40 dark:border-amber-500/40 bg-amber-100 dark:bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-900 dark:text-amber-300">
-                          Tier 3 VIP
-                        </span>
-                      )}
-                    </div>
-                    <p className={`text-xs mt-1 font-bold ${tc.textMuted}`}>
-                      USDC / EURC V2 Constant-Product Pool
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setShowLpSlippage((v) => !v)}
-                    className={`nx-num shrink-0 rounded-full px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-wider border transition ${tc.subPanelBg} text-slate-900 dark:text-slate-100 hover:border-sky-600 dark:hover:border-cyan-500/40`}
-                  >
-                    Slip {slippageLabel(lpSlippageBps)}
-                  </button>
-                </div>
-
-                {showLpSlippage && (
-                  <div className={`nx-enter mb-4 p-3.5 rounded-2xl border ${tc.subPanelBg}`}>
-                    <div
-                      className={`text-[10px] font-extrabold uppercase tracking-widest mb-2 ${tc.textMuted}`}
-                    >
-                      Max Slippage Tolerance (0.01% – 20%)
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {SLIPPAGE_PRESETS.map((bps) => (
-                        <button
-                          key={bps}
-                          type="button"
-                          onClick={() => {
-                            setLpSlippageBps(bps);
-                            setLpCustomSlippage("");
-                          }}
-                          className={`nx-num px-3 py-1.5 rounded-xl text-xs font-black transition border ${
-                            lpSlippageBps === bps && !lpCustomSlippage
-                              ? "bg-sky-700 border-sky-700 dark:bg-cyan-500 dark:border-cyan-500 text-white shadow-sm"
-                              : "bg-white border-slate-300 text-slate-800 hover:bg-slate-100 dark:bg-white/10 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/15"
-                          }`}
-                        >
-                          {slippageLabel(bps)}
-                        </button>
-                      ))}
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        value={lpCustomSlippage}
-                        onChange={(e) => {
-                          const clean = sanitizeDecimalDraft(e.target.value);
-                          setLpCustomSlippage(clean);
-                          applyCustomSlippage(clean, setLpSlippageBps, ACHSWAP_MAX_SLIPPAGE_BPS);
-                        }}
-                        placeholder="Custom %"
-                        className={`nx-num w-24 rounded-xl border px-3 py-1.5 text-xs font-bold focus:outline-none ${tc.inputBg}`}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                <LiquidityTelemetryBar
-                  reserveUsdcRaw={poolReserveUsdcRaw}
-                  reserveEurcRaw={poolReserveEurcRaw}
-                  eurcSpotOut={activeEurcSpotOut}
-                  reserveUsdcLabel={poolReserveUsdc}
-                  reserveEurcLabel={poolReserveEurc}
-                  userSharePctLabel={lpSharePct}
-                  className="mb-4"
-                />
-
-                {/* User LP Position Card */}
-                <div className={`p-4 rounded-2xl border mb-4 ${tc.subPanelBg}`}>
-                  <div
-                    className={`text-[10px] font-extrabold uppercase tracking-widest mb-3 ${tc.textMuted}`}
-                  >
-                    Your LP Position
-                  </div>
-                  <div className="nx-num grid grid-cols-2 gap-3">
-                    <div>
-                      <div className={`text-[10px] font-bold uppercase ${tc.textMuted}`}>
-                        LP Tokens
-                      </div>
-                      <div className={`text-base font-black break-all ${tc.textMain}`}>
-                        {!balancesReady && balancesLoading ? "…" : lpBalance}
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <div className={`text-[10px] font-bold uppercase ${tc.textMuted}`}>
-                        Pool Share
-                      </div>
-                      <div className={`text-base font-black ${tc.textMain}`}>{lpSharePct}%</div>
-                    </div>
-                    <div>
-                      <div className={`text-[10px] font-bold uppercase ${tc.textMuted}`}>
-                        Pooled USDC
-                      </div>
-                      <div className={`text-sm font-black ${tc.textMain}`}>{lpPooledUsdc}</div>
-                    </div>
-                    <div className="text-right">
-                      <div className={`text-[10px] font-bold uppercase ${tc.textMuted}`}>
-                        Pooled EURC
-                      </div>
-                      <div className={`text-sm font-black ${tc.textMain}`}>{lpPooledEurc}</div>
-                    </div>
-                  </div>
-                  <div className="nx-num flex justify-between mt-3 pt-2.5 border-t border-slate-300 dark:border-white/10 text-[11px] font-bold">
-                    <span className={tc.textMuted}>Wallet USDC (ERC-20)</span>
-                    <span className={tc.textMain}>
-                      {formatPretty(wusdcBalanceRaw, WUSDC_DECIMALS, 6)}
-                    </span>
-                  </div>
-                </div>
-
-                {/* 5% Reserve-Skew Comparator Gauge */}
-                <ReserveSkewGauge
-                  poolEurcUsd={poolEurcUsd}
-                  liveEurcUsd={eurcUsdRate}
-                  skewBps={poolSkewBps}
-                  skewLimitBps={POOL_SKEW_LIMIT_BPS}
-                  ready={balancesReady}
-                  className="mb-4"
-                />
-
-                {/* Add / Remove Mode Toggle */}
-                <div className={`p-1 rounded-2xl flex gap-1 mb-4 border ${tc.segTrackBg}`}>
-                  <button
-                    type="button"
-                    onClick={() => setLpMode("add")}
-                    className={`flex-1 py-2.5 rounded-xl font-black text-xs sm:text-sm transition-all ${
-                      lpMode === "add"
-                        ? "bg-sky-700 dark:bg-cyan-500 text-white shadow"
-                        : "text-slate-700 dark:text-slate-400 hover:bg-slate-300/70 dark:hover:bg-white/10"
-                    }`}
-                  >
-                    Add Liquidity
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLpMode("remove")}
-                    className={`flex-1 py-2.5 rounded-xl font-black text-xs sm:text-sm transition-all ${
-                      lpMode === "remove"
-                        ? "bg-emerald-700 dark:bg-emerald-500 text-white shadow"
-                        : "text-slate-700 dark:text-slate-400 hover:bg-slate-300/70 dark:hover:bg-white/10"
-                    }`}
-                  >
-                    Remove Liquidity
-                  </button>
-                </div>
-
-                {lpMode === "add" ? (
-                  <div className="space-y-3">
-                    <div className={`rounded-2xl border p-4 ${tc.subPanelBg}`}>
-                      <div className="nx-num flex justify-between items-center mb-2">
-                        <span
-                          className={`text-[11px] font-extrabold uppercase tracking-wider ${tc.textMuted}`}
-                        >
-                          USDC Deposit
-                        </span>
-                        <span
-                          className={`text-[11px] font-bold flex items-center gap-2 ${tc.textMuted}`}
-                        >
-                          <span>Bal: {swapUsdcLabel}</span>
-                          <button
-                            type="button"
-                            onClick={fillLpUsdcMax}
-                            disabled={isLpLoading}
-                            className="nx-max-pill"
-                          >
-                            Max
-                          </button>
-                        </span>
-                      </div>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        value={lpUsdcInput}
-                        onChange={(e) => {
-                          const next = sanitizeDecimalDraft(e.target.value);
-                          setLpLastEdited("usdc");
-                          setLpUsdcInput(next);
-                          if (!next.trim()) {
-                            lastLpQuoteKeyRef.current = "";
-                            setLpEurcInput("");
-                          }
-                        }}
-                        placeholder="0.00"
-                        className={`nx-num w-full bg-transparent outline-none font-black text-xl sm:text-2xl ${tc.textMain}`}
-                      />
-                    </div>
-
-                    <div className={`rounded-2xl border p-4 ${tc.subPanelBg}`}>
-                      <div className="nx-num flex justify-between items-center mb-2">
-                        <span
-                          className={`text-[11px] font-extrabold uppercase tracking-wider ${tc.textMuted}`}
-                        >
-                          EURC Deposit
-                        </span>
-                        <span
-                          className={`text-[11px] font-bold flex items-center gap-2 ${tc.textMuted}`}
-                        >
-                          <span>Bal: {swapEurcLabel}</span>
-                          <button
-                            type="button"
-                            onClick={fillLpEurcMax}
-                            disabled={isLpLoading}
-                            className="nx-max-pill"
-                          >
-                            Max
-                          </button>
-                        </span>
-                      </div>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        value={lpEurcInput}
-                        onChange={(e) => {
-                          const next = sanitizeDecimalDraft(e.target.value);
-                          setLpLastEdited("eurc");
-                          setLpEurcInput(next);
-                          if (!next.trim()) {
-                            lastLpQuoteKeyRef.current = "";
-                            setLpUsdcInput("");
-                          }
-                        }}
-                        placeholder="0.00"
-                        className={`nx-num w-full bg-transparent outline-none font-black text-xl sm:text-2xl ${tc.textMain}`}
-                      />
-                    </div>
-
-                    {emptyPoolSkewBlocked && (
-                      <div className="rounded-xl border border-amber-600/40 bg-amber-100 dark:bg-amber-500/10 px-3 py-2 text-xs font-bold text-amber-950 dark:text-amber-200">
-                        Opening deposit ratio diverges &gt;5% from live market EURC spot (or spot quote is unavailable).
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        !wallet ? void connectWallet() : void handleAddLiquidity()
-                      }
-                      disabled={
-                        Boolean(wallet) &&
-                        (chainLocked ||
-                          addBlockedBySkew ||
-                          isLpLoading ||
-                          !lpAddValidInputs ||
-                          lpAddInsufficient)
-                      }
-                      className={`inline-flex w-full items-center justify-center gap-2 rounded-2xl py-4 text-base sm:text-lg font-black ${
-                        !wallet
-                          ? "nx-btn-primary"
-                          : addBlockedBySkew
-                            ? "nx-btn-guard-block"
-                            : lpAddInsufficient
-                              ? "nx-btn-guard-warn"
-                              : "nx-btn-primary"
-                      }`}
-                    >
-                      {!wallet ? (
-                        "Connect Wallet"
-                      ) : chainLocked ? (
-                        "Wrong Network (Switch to 5042)"
-                      ) : addBlockedBySkew ? (
-                        <>
-                          <LockIcon size={16} />
-                          <span>Add Blocked · 5% Skew Guard</span>
-                        </>
-                      ) : isLpLoading ? (
-                        <>
-                          <RadarSpinner size={17} />
-                          <span>Supplying Liquidity...</span>
-                        </>
-                      ) : lpAddInsufficient ? (
-                        "Insufficient Token Balance"
-                      ) : (
-                        "Add Liquidity"
-                      )}
-                    </button>
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    <div className={`rounded-2xl border p-4 ${tc.subPanelBg}`}>
-                      <div className="nx-num flex justify-between items-center mb-2">
-                        <span
-                          className={`text-[11px] font-extrabold uppercase tracking-wider ${tc.textMuted}`}
-                        >
-                          LP Tokens to Burn
-                        </span>
-                        <span
-                          className={`text-[11px] font-bold flex items-center gap-2 ${tc.textMuted}`}
-                        >
-                          <span>Bal: {lpBalance}</span>
-                          <button
-                            type="button"
-                            onClick={fillLpRemoveMax}
-                            disabled={isLpLoading || lpBalanceRaw <= ZERO}
-                            className="nx-max-pill"
-                          >
-                            Max
-                          </button>
-                        </span>
-                      </div>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        value={lpRemoveInput}
-                        onChange={(e) => {
-                          const next = sanitizeDecimalDraft(e.target.value);
-                          setLpRemoveIsMax(false);
-                          setLpRemoveInput(next);
-                          if (!next.trim()) {
-                            setLpRemovePreviewUsdc("");
-                            setLpRemovePreviewEurc("");
-                          }
-                        }}
-                        placeholder="0.00"
-                        className={`nx-num w-full bg-transparent outline-none font-black text-xl sm:text-2xl ${tc.textMain}`}
-                      />
-                    </div>
-
-                    <div className={`nx-num p-4 rounded-2xl border ${tc.subPanelBg}`}>
-                      <div
-                        className={`text-[10px] font-extrabold uppercase mb-2 tracking-widest ${tc.textMuted}`}
-                      >
-                        Estimated Underlying Return
-                      </div>
-                      <div className={`text-base font-black ${tc.textMain}`}>
-                        {lpRemovePreviewUsdc || "0.00"}{" "}
-                        <span className={`text-xs font-bold ${tc.textMuted}`}>USDC</span>
-                      </div>
-                      <div className={`text-base font-black mt-0.5 ${tc.textMain}`}>
-                        {lpRemovePreviewEurc || "0.00"}{" "}
-                        <span className={`text-xs font-bold ${tc.textMuted}`}>EURC</span>
-                      </div>
-                      {lpRemovePreviewUsdc && (
-                        <div className={`text-[11px] font-semibold mt-2 ${tc.textMuted}`}>
-                          Slippage floor: {slippageLabel(lpSlippageBps)} · Withdrawals stay open at all times
-                        </div>
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        !wallet ? void connectWallet() : void handleRemoveLiquidity()
-                      }
-                      disabled={
-                        Boolean(wallet) &&
-                        (chainLocked ||
-                          isLpLoading ||
-                          !lpRemoveAmountRaw ||
-                          lpRemoveAmountRaw <= ZERO ||
-                          lpRemoveInsufficient ||
-                          usdcBalanceRaw <= ZERO)
-                      }
-                      className={`inline-flex w-full items-center justify-center gap-2 rounded-2xl py-4 text-base sm:text-lg font-black ${
-                        !wallet
-                          ? "nx-btn-primary"
-                          : lpRemoveInsufficient || (wallet && usdcBalanceRaw <= ZERO)
-                            ? "nx-btn-guard-warn"
-                            : "nx-btn-emerald"
-                      }`}
-                    >
-                      {!wallet ? (
-                        "Connect Wallet"
-                      ) : chainLocked ? (
-                        "Wrong Network (Switch to 5042)"
-                      ) : isLpLoading ? (
-                        <>
-                          <RadarSpinner size={17} />
-                          <span>Withdrawing Liquidity...</span>
-                        </>
-                      ) : lpRemoveInsufficient ? (
-                        "Insufficient LP Balance"
-                      ) : usdcBalanceRaw <= ZERO ? (
-                        "Insufficient Native USDC for Gas"
-                      ) : (
-                        "Remove Liquidity"
-                      )}
-                    </button>
-                  </div>
-                )}
-
-                {isLpLoading && txLifecycle && (
-                  <TxLifecycleStepper
-                    steps={txLifecycle.steps}
-                    explorerUrl={ARC_EXPLORER}
-                    compact
-                    className="mt-4"
-                  />
-                )}
-
-                {streak >= 90 && (
-                  <div className="nx-num mt-4 rounded-2xl border border-sky-600/35 dark:border-cyan-500/30 bg-sky-50 dark:bg-cyan-500/[0.08] p-4 text-xs">
-                    <div className="font-black uppercase tracking-wider text-sky-900 dark:text-cyan-300">
-                      Tier 2+ Priority LP Pool Telemetry
-                    </div>
-                    <div className={`mt-1.5 ${tc.textMuted}`}>
-                      Reserves: {poolReserveUsdc} USDC / {poolReserveEurc} EURC
-                    </div>
-                    <div className={`mt-0.5 ${tc.textMuted}`}>
-                      Divergence: {poolSkewBps === null ? "—" : `${poolSkewBps} bps`} vs live spot{" "}
-                      {eurcRateLabel ?? "—"}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
+          {selectedTab === "schedule" && (
+            <SchedulePaymentModule
+              active={selectedTab === "schedule"}
+              wallet={wallet}
+              isArcMainnet={isArcMainnet}
+              chainLocked={chainLocked}
+              usdcBalanceRaw={usdcBalanceRaw}
+              usdcSpendable={usdcSpendable}
+              eurcBalanceRaw={eurcBalanceRaw}
+              chainNowSec={liveChainNowSec}
+              addressBookContacts={addressBookContacts}
+              txLifecycle={txLifecycle}
+              txBusyRef={txBusyRef}
+              getEthereum={getEthereum}
+              onConnectWallet={connectWallet}
+              onSwitchToArcMainnet={switchToArcMainnet}
+              onShowMessage={showMessage}
+              onSetTxLifecycle={setTxLifecycle}
+              onResetReceiptDismissed={() => setReceiptDrawerDismissed(false)}
+              onBusyChange={setIsScheduling}
+              onScheduleFinalized={handleScheduleFinalized}
+            />
           )}
 
           {/* ================================================================
-           * TAB 5: DAILY GM PROTOCOL (STRICTLY 3 CONSECUTIVE TIERS: 30D, 90D, 180D)
+           * TAB 5: DAILY GM PROTOCOL (CLEAN, MINIMAL UI · FULL SPECS IN DOCS)
            * ============================================================== */}
           {selectedTab === "dailygm" && (
-            <div className="nx-enter w-full max-w-2xl mx-auto">
+            <div className="nx-enter w-full max-w-xl mx-auto">
               <div
-                className={`rounded-[2rem] border p-6 sm:p-10 flex flex-col items-center text-center ${tc.solidCardBg}`}
+                className={`rounded-[2rem] border p-6 sm:p-9 flex flex-col items-center text-center ${tc.solidCardBg}`}
               >
                 <DailyGmGauge
                   streak={streak}
@@ -6631,40 +5377,16 @@ export default function Home() {
                   streakExpiresInSec={streakExpiresInSec}
                   timeLeftLabel={timeLeft}
                   tierName={unlockedTier ? unlockedTier.name : UNRANKED_GM_PROFILE.name}
-                  className="mb-5"
+                  className="mb-4"
                 />
 
-                <h2 className={`text-2xl sm:text-3xl font-black tracking-tight mb-2 ${tc.textMain}`}>
-                  Daily GM Protocol
+                <h2 className={`text-2xl sm:text-3xl font-black tracking-tight ${tc.textMain}`}>
+                  Daily GM
                 </h2>
-                <p className={`text-xs sm:text-sm font-medium max-w-lg mb-5 ${tc.textMuted}`}>
-                  Check in once every 24 hours on Arc Mainnet. Streaks require consecutive check-ins within each 48-hour window and reset if more than 48 hours elapse.
+                <p className={`text-xs sm:text-sm font-medium mt-1 mb-5 ${tc.textMuted}`}>
+                  24h check-in · 48h streak window · Current swap fee:{" "}
+                  <strong className={tc.textMain}>{gmProfile.feeBps} bps</strong>
                 </p>
-
-                <div className="nx-num inline-flex items-center gap-2 rounded-full border border-sky-600/35 dark:border-cyan-500/35 bg-sky-100/85 dark:bg-cyan-500/12 px-5 py-2 text-xs sm:text-sm font-black uppercase tracking-wider text-sky-900 dark:text-cyan-300 mb-5">
-                  <span>
-                    🔥 {streak} {streak === 1 ? "Day" : "Days"} ·{" "}
-                    {unlockedTier ? unlockedTier.name : UNRANKED_GM_PROFILE.name}
-                  </span>
-                </div>
-
-                {/* Unranked 0–29D Progress Banner (Not a Tier Card) */}
-                {!unlockedTier && (
-                  <div
-                    className={`nx-num w-full max-w-lg rounded-2xl border px-4 py-3 mb-5 text-xs font-bold leading-relaxed ${tc.subPanelBg}`}
-                  >
-                    <span className={tc.textMain}>
-                      Unranked · Building Streak (0–29 Days)
-                    </span>{" "}
-                    <span className={tc.textMuted}>
-                      — 20 bps default swap fee · 5 batch limit ·{" "}
-                      <strong className="text-sky-800 dark:text-cyan-300">
-                        {daysToNextTier} consecutive {daysToNextTier === 1 ? "day" : "days"}
-                      </strong>{" "}
-                      to unlock {nextGmTier?.name ?? "Tier 1"} (30 Days).
-                    </span>
-                  </div>
-                )}
 
                 <button
                   type="button"
@@ -6673,7 +5395,7 @@ export default function Home() {
                     Boolean(wallet) &&
                     (chainLocked || isCheckingIn || hasCheckedInToday || usdcBalanceRaw <= ZERO)
                   }
-                  className={`w-full max-w-sm rounded-2xl py-4 font-black text-base sm:text-lg inline-flex items-center justify-center gap-2 mb-6 ${
+                  className={`w-full max-w-sm rounded-2xl py-4 font-black text-base inline-flex items-center justify-center gap-2 mb-6 ${
                     !wallet
                       ? "nx-btn-primary"
                       : hasCheckedInToday
@@ -6710,58 +5432,57 @@ export default function Home() {
                   />
                 )}
 
-                {/* Strictly the 3 Consecutive Unlockable Tier Cards: 30D, 90D, 180D VIP */}
-                <div className="grid w-full gap-3.5 text-left sm:grid-cols-3">
+                {/* Compact 3-Tier Summary Strip */}
+                <div className="grid w-full grid-cols-3 gap-2.5 text-left">
                   {GM_TIERS.map((tier) => {
                     const isCurrent = unlockedTier?.tier === tier.tier;
                     const isUnlocked = streak >= tier.minStreak;
                     return (
                       <div
                         key={tier.tier}
-                        className={`rounded-2xl border p-4 transition flex flex-col justify-between ${
+                        className={`rounded-2xl border p-3.5 transition ${
                           isCurrent
-                            ? "border-sky-600 dark:border-cyan-400/60 bg-sky-50 dark:bg-cyan-500/12 shadow-sm"
+                            ? "border-sky-600 dark:border-cyan-400/60 bg-sky-50 dark:bg-cyan-500/12"
                             : isUnlocked
                               ? "border-emerald-600/40 dark:border-emerald-500/35 bg-emerald-50/70 dark:bg-emerald-500/[0.08]"
                               : tc.subPanelBg
                         }`}
                       >
-                        <div>
-                          <div className="nx-num flex items-center justify-between gap-2 mb-2">
-                            <span
-                              className={`text-[11px] font-black uppercase tracking-wider ${tc.textMain}`}
-                            >
-                              {tier.name}
-                            </span>
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
-                                isCurrent
-                                  ? "bg-sky-700 dark:bg-cyan-500 text-white"
-                                  : isUnlocked
-                                    ? "bg-emerald-100 border border-emerald-300 dark:border-transparent dark:bg-emerald-500/20 text-emerald-900 dark:text-emerald-300"
-                                    : "bg-slate-200 dark:bg-white/10 text-slate-700 dark:text-slate-400"
-                              }`}
-                            >
-                              {isCurrent ? "Active" : isUnlocked ? "Unlocked" : `${tier.minStreak}D`}
-                            </span>
-                          </div>
-                          <div className={`nx-num text-sm font-black ${tc.textMain}`}>
-                            {tier.label}
-                          </div>
-                          <div className="nx-num mt-1 text-xs font-extrabold text-sky-800 dark:text-cyan-300">
-                            {tier.discountLabel}
-                          </div>
-                          <div className={`mt-2 text-xs font-medium leading-relaxed ${tc.textMuted}`}>
-                            {tier.perk}
-                          </div>
+                        <div className="nx-num flex items-center justify-between gap-1 mb-1.5">
+                          <span className={`text-[11px] font-black uppercase ${tc.textMain}`}>
+                            {tier.name}
+                          </span>
+                          <span
+                            className={`rounded-full px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
+                              isCurrent
+                                ? "bg-sky-700 dark:bg-cyan-500 text-white"
+                                : isUnlocked
+                                  ? "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-900 dark:text-emerald-300"
+                                  : "bg-slate-200 dark:bg-white/10 text-slate-700 dark:text-slate-400"
+                            }`}
+                          >
+                            {isCurrent ? "Active" : isUnlocked ? "✓" : `${tier.minStreak}D`}
+                          </span>
                         </div>
-                        <div className="mt-3 pt-2.5 border-t border-slate-300/80 dark:border-white/10 text-[10px] font-extrabold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
-                          {tier.badge}
+                        <div className="nx-num text-sm font-black text-sky-800 dark:text-cyan-300">
+                          {tier.feeBps} bps
+                        </div>
+                        <div className={`nx-num mt-0.5 text-[11px] font-semibold ${tc.textMuted}`}>
+                          {tier.batchLimit === null ? "∞ Batch" : `${tier.batchLimit} Batch`}
                         </div>
                       </div>
                     );
                   })}
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => openDocsChapter("gm")}
+                  className="mt-5 inline-flex items-center gap-1.5 text-xs font-extrabold text-sky-800 dark:text-cyan-300 hover:underline focus-visible:outline-2 focus-visible:outline-sky-600 rounded-md px-2 py-1"
+                >
+                  <span>Full streak rules, 48h window &amp; tier benefits in Documentation</span>
+                  <span aria-hidden="true">→</span>
+                </button>
               </div>
             </div>
           )}
@@ -7350,7 +6071,7 @@ export default function Home() {
                   <p className={`nx-num text-xs sm:text-sm font-medium mt-1 ${tc.textMuted}`}>
                     {historyScannedRange
                       ? `Synced blocks #${historyScannedRange.from.toLocaleString()} – #${historyScannedRange.to.toLocaleString()}`
-                      : "Transfers, swaps, yield vaults, NLP claims, liquidity actions, streaks, and .nex registrations."}
+                      : "Transfers, swaps, scheduled payments, yield vaults, NLP claims, streaks, and .nex registrations."}
                   </p>
                 </div>
 
@@ -7465,7 +6186,7 @@ export default function Home() {
                   <p className={`text-xs sm:text-sm mt-1 max-w-md ${tc.textMuted}`}>
                     {historyNextCursor !== null
                       ? "Scan earlier Arc Mainnet blocks below to load older transactions."
-                      : "Completed transfers, swaps, vault stakes, NLP claims, LP actions, Daily GMs, and .nex registrations appear here automatically."}
+                      : "Completed transfers, swaps, scheduled payments, vault stakes, NLP claims, Daily GMs, and .nex registrations appear here automatically."}
                   </p>
                 </div>
               ) : (
@@ -7616,7 +6337,7 @@ export default function Home() {
            * ============================================================== */}
           {selectedTab === "docs" && (
             <div className="nx-enter">
-              <Documentation />
+              <Documentation initialChapter={docsFocusChapter} />
             </div>
           )}
         </div>

@@ -4,5 +4,6 @@ export * from "./PassExporter";
 export * from "./TxLifecycleStepper";
 export * from "./ModuleVisuals";
 export * from "./SwapModule";
+export * from "./SchedulePaymentModule";
 export * from "./AddressBookModal";
 export * from "./PortfolioNetWorthChart";

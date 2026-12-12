@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 300" width="920" height="300" role="img" aria-label="Nexio Automated Scheduled Payment and Payroll Execution Pipeline">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#040b16"/>
+      <stop offset="100%" stop-color="#07182d"/>
+    </linearGradient>
+    <linearGradient id="cyanGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0284c7"/>
+      <stop offset="100%" stop-color="#22d3ee"/>
+    </linearGradient>
+    <linearGradient id="greenGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#059669"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+  </defs>
+  <rect width="920" height="300" rx="18" fill="url(#bg)"/>
+
+  <!-- Header -->
+  <text x="32" y="38" fill="#67e8f9" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11" font-weight="700" letter-spacing="1.6">MODULE 04 · NEXIOSCHEDULER.SOL · NON-CUSTODIAL AUTOMATED PAYROLL</text>
+  <text x="32" y="62" fill="#f8fafc" font-family="system-ui, -apple-system, sans-serif" font-size="19" font-weight="800">Schedule Once (e.g., 20th) → Auto-Settle On-Chain (e.g., 1st of Every Month)</text>
+
+  <!-- Node 1: Company Treasury -->
+  <rect x="32" y="96" width="230" height="152" rx="14" fill="#081c30" stroke="#22d3ee" stroke-width="1.5"/>
+  <text x="147" y="124" text-anchor="middle" fill="#67e8f9" font-family="ui-monospace, monospace" font-size="11" font-weight="700">1. CREATE ON DAY 20</text>
+  <text x="147" y="148" text-anchor="middle" fill="#f8fafc" font-family="system-ui, sans-serif" font-size="14" font-weight="800">Company Treasury</text>
+  <text x="147" y="172" text-anchor="middle" fill="#cbd5e1" font-family="system-ui, sans-serif" font-size="11">1–50 recipients (.nex / 0x)</text>
+  <text x="147" y="191" text-anchor="middle" fill="#cbd5e1" font-family="system-ui, sans-serif" font-size="11">Escrow OR Allowance Pull</text>
+  <text x="147" y="210" text-anchor="middle" fill="#34d399" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">Exact Gregorian Calendar</text>
+  <text x="147" y="230" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="10">createSchedule(params)</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <path d="M 262 172 L 336 172" stroke="url(#cyanGrad)" stroke-width="2.5" stroke-dasharray="6 6">
+    <animate attributeName="stroke-dashoffset" from="24" to="0" dur="1.4s" repeatCount="indefinite"/>
+  </path>
+  <polygon points="336,166 348,172 336,178" fill="#22d3ee"/>
+
+  <!-- Node 2: NexioScheduler Contract + Keeper -->
+  <rect x="348" y="84" width="248" height="176" rx="14" fill="#0b2239" stroke="#34d399" stroke-width="1.6"/>
+  <text x="472" y="110" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, monospace" font-size="11" font-weight="700">2. AUTOMATED KEEPER (1ST)</text>
+  <text x="472" y="134" text-anchor="middle" fill="#f8fafc" font-family="system-ui, sans-serif" font-size="14.5" font-weight="800">NexioScheduler.sol</text>
+  <text x="472" y="156" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="10.5">block.timestamp &gt;= nextExecutionTime</text>
+  <rect x="368" y="168" width="208" height="44" rx="9" fill="#04101e" stroke="#22d3ee" stroke-opacity="0.45"/>
+  <text x="472" y="186" text-anchor="middle" fill="#67e8f9" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">Vercel Schedule (*/15 min)</text>
+  <text x="472" y="202" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="10">getDueScheduleIds → executeSchedule</text>
+  <text x="472" y="231" text-anchor="middle" fill="#fde68a" font-family="system-ui, sans-serif" font-size="10.5" font-weight="700">Ownerless · nonReentrant · Strict CEI</text>
+  <text x="472" y="248" text-anchor="middle" fill="#94a3b8" font-family="system-ui, sans-serif" font-size="10">Cancel anytime → 100% instant refund</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <path d="M 596 172 L 664 172" stroke="url(#greenGrad)" stroke-width="2.5" stroke-dasharray="6 6">
+    <animate attributeName="stroke-dashoffset" from="24" to="0" dur="1.4s" repeatCount="indefinite"/>
+  </path>
+  <polygon points="664,166 676,172 664,178" fill="#34d399"/>
+
+  <!-- Node 3: Recipients -->
+  <rect x="676" y="96" width="212" height="152" rx="14" fill="#081c30" stroke="#34d399" stroke-width="1.5"/>
+  <text x="782" y="124" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, monospace" font-size="11" font-weight="700">3. ATOMIC SETTLEMENT</text>
+  <text x="782" y="148" text-anchor="middle" fill="#f8fafc" font-family="system-ui, sans-serif" font-size="14" font-weight="800">Employees &amp; Vendors</text>
+  <text x="782" y="172" text-anchor="middle" fill="#cbd5e1" font-family="system-ui, sans-serif" font-size="11">USDC / EURC / ERC-20 paid</text>
+  <text x="782" y="191" text-anchor="middle" fill="#cbd5e1" font-family="system-ui, sans-serif" font-size="11">No founder login required</text>
+  <text x="782" y="212" text-anchor="middle" fill="#67e8f9" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">Apr 1 → May 1 → Jun 1</text>
+  <text x="782" y="232" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="10">ScheduleExecuted event</text>
+</svg>

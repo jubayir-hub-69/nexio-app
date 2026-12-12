@@ -1,0 +1,18 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "app/api/scheduler/cron/route.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ]
+    }
+  },
+  "schedules": {
+    "nexio-payment-keeper": {
+      "schedule": "*/15 * * * *",
+      "function": "api/scheduler/cron"
+    }
+  }
+}

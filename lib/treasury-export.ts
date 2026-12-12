@@ -34,10 +34,14 @@ function mapAccountingType(kind: OnChainHistoryKind): string {
       return "Withdraw";
     case "nlp_claim":
       return "Claim NLP";
-    case "lp_add":
-      return "Add Liquidity";
-    case "lp_remove":
-      return "Remove Liquidity";
+    case "schedule_created":
+      return "Schedule Created";
+    case "schedule_funded":
+      return "Schedule Funded";
+    case "schedule_executed":
+      return "Scheduled Payout";
+    case "schedule_cancelled":
+      return "Schedule Cancelled";
     case "gm_checkin":
       return "Daily GM";
     case "domain_register":

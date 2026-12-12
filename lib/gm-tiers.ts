@@ -88,9 +88,9 @@ export const GM_TIERS: readonly GmTier[] = [
     discountLabel: "75% protocol swap fee discount (5 bps)",
     batchLimit: 50,
     badge: "Priority Telemetry",
-    perk: "75% protocol swap fee discount (5 bps), Batch Send up to 50 recipients & Priority LP and Vault telemetry",
+    perk: "75% protocol swap fee discount (5 bps), Batch Send up to 50 recipients & Priority Vault and Schedule telemetry",
     benefits:
-      "75% protocol swap fee discount (5 bps), Batch Send up to 50 recipients & Priority LP and Vault telemetry",
+      "75% protocol swap fee discount (5 bps), Batch Send up to 50 recipients & Priority Vault and Schedule telemetry",
   },
   {
     tier: 3,
@@ -105,9 +105,9 @@ export const GM_TIERS: readonly GmTier[] = [
     discountLabel: "100% protocol fee waiver (0 bps)",
     batchLimit: null,
     badge: "VIP Protocol Status",
-    perk: "100% protocol fee waiver (0 bps), Unlimited Batch Transfers & Full VIP status across Swap, Send, Receive, and Liquidity",
+    perk: "100% protocol fee waiver (0 bps), Unlimited Batch Transfers & Full VIP status across Swap, Send, Receive, and Schedule",
     benefits:
-      "100% protocol fee waiver (0 bps), Unlimited Batch Transfers & Full VIP status across Swap, Send, Receive, and Liquidity",
+      "100% protocol fee waiver (0 bps), Unlimited Batch Transfers & Full VIP status across Swap, Send, Receive, and Schedule",
   },
 ];
 

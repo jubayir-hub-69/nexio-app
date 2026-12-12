@@ -8,7 +8,6 @@ import {
   CONTRACT_SPECS,
   DOCS_MOTION_SVGS,
   GM_TIER_SPECS,
-  LP_MAX_SKEW_BPS,
   MODULE_FLOW_SPECS,
   MULTICALL3_CANONICAL_ADDRESS,
   NETWORK_SPEC,
@@ -24,6 +23,7 @@ export type DocsTheme = "dark" | "light";
 
 export type DocumentationProps = {
   theme?: DocsTheme;
+  initialChapter?: string;
 };
 
 const CHAPTERS = [
@@ -32,8 +32,8 @@ const CHAPTERS = [
   { id: "modules", num: "03", label: "8-Module Protocol Flows", short: "8 Modules" },
   { id: "achswap", num: "04", label: "Swap Routing Proxy & API", short: "Routing API" },
   { id: "identity", num: "05", label: ".nex Domains & Recovery", short: ".nex Identity" },
-  { id: "vaults", num: "06", label: "Vaults, NLP & LP Guard", short: "Vaults & LP" },
-  { id: "gm", num: "07", label: "Daily GM & Batch Send", short: "GM & Batch" },
+  { id: "vaults", num: "06", label: "Vaults, NLP & Scheduler", short: "Vaults & Pay" },
+  { id: "gm", num: "07", label: "Daily GM & Batch Send", short: "Daily GM" },
   { id: "contracts", num: "08", label: "Contracts & Verified ABIs", short: "Contracts & ABIs" },
   { id: "guardrails", num: "09", label: "Security Guardrails", short: "Guardrails" },
   { id: "troubleshooting", num: "10", label: "Troubleshooting & Specs", short: "Troubleshooting" },
@@ -59,8 +59,9 @@ const HASH_ALIASES: Record<string, ChapterId> = {
   pass: "identity",
   vaults: "vaults",
   nlp: "vaults",
-  lp: "vaults",
-  liquidity: "vaults",
+  schedule: "vaults",
+  scheduler: "vaults",
+  payroll: "vaults",
   gm: "gm",
   dailygm: "gm",
   batch: "gm",
@@ -238,7 +239,7 @@ function ArchDualUsdcSvg() {
       <rect x="546" y="34" width="214" height="148" rx="14" fill="var(--nx-doc-node-alt)" stroke="var(--nx-doc-emerald)" strokeWidth="1.5" />
       <text x="653" y="60" textAnchor="middle" fill="var(--nx-doc-fg)" fontSize="12.5" fontWeight="700">Unified Net Worth &amp; NLP</text>
       <text x="653" y="82" textAnchor="middle" fill="var(--nx-doc-cyan-fg)" fontSize="10.5" fontFamily="monospace">+ Wallet USDC (counted ONCE)</text>
-      <text x="653" y="100" textAnchor="middle" fill="var(--nx-doc-cyan-fg)" fontSize="10.5" fontFamily="monospace">+ Vault USDC + LP USDC</text>
+      <text x="653" y="100" textAnchor="middle" fill="var(--nx-doc-cyan-fg)" fontSize="10.5" fontFamily="monospace">+ Vault USDC (1:1 Staked)</text>
       <text x="653" y="118" textAnchor="middle" fill="var(--nx-doc-emerald-fg)" fontSize="10.5" fontFamily="monospace">+ EURC × Pure 2-Sided Spot</text>
       <text x="653" y="138" textAnchor="middle" fill="var(--nx-doc-amber-fg)" fontSize="10" fontWeight="700">10.00 NLP / $100 / 24h</text>
       <text x="653" y="158" textAnchor="middle" fill="var(--nx-doc-muted)" fontSize="9.5">Settled via on-chain claimNLP()</text>
@@ -355,11 +356,23 @@ function ArchMulticallReadsSvg() {
  * MAIN DOCUMENTATION PORTAL COMPONENT (HYDRATION-SAFE LIGHT & DARK AAA)
  * ========================================================================== */
 
-export default function Documentation({ theme }: DocumentationProps = {}) {
-  const [chapter, setChapter] = useState<ChapterId>("overview");
+export default function Documentation({ theme, initialChapter }: DocumentationProps = {}) {
+  const [chapter, setChapter] = useState<ChapterId>(() =>
+    (initialChapter ? resolveHashChapter(initialChapter) : null) ?? "overview"
+  );
   const [archMode, setArchMode] = useState<ArchMode>("dual-usdc");
   const [activeModuleIdx, setActiveModuleIdx] = useState<number>(0);
   const [expandedContractId, setExpandedContractId] = useState<string>("daily-gm");
+
+  useEffect(() => {
+    if (!initialChapter) return;
+    const resolved = resolveHashChapter(initialChapter);
+    if (!resolved) return;
+    const frame = window.requestAnimationFrame(() => {
+      setChapter(resolved);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [initialChapter]);
 
   useEffect(() => {
     const syncFromHash = () => {
@@ -434,11 +447,12 @@ export default function Documentation({ theme }: DocumentationProps = {}) {
   const eurcVaultAddr = specAddressById("eurc-vault");
   const nexioSwapAddr = specAddressById("nexio-swap");
   const addressBookAddr = specAddressById("address-book");
-  const v2RouterAddr = specAddressById("v2-router");
+  const schedulerAddr = specAddressById("nexio-scheduler");
 
   const envSnippet = `# .env.local (Next.js server credentials & public address overrides — gitignored)
 ACHSWAP_API_KEY=your_server_routing_api_key
 ACHSWAP_FEE_RECIPIENT=${NETWORK_SPEC.defaultFeeRecipient}
+SCHEDULER_KEEPER_PRIVATE_KEY=0xDEDICATED_LOW_BALANCE_KEEPER_KEY
 
 NEXT_PUBLIC_ANS_ADDRESS=${ansAddr}
 NEXT_PUBLIC_DAILY_GM_ADDRESS=${dailyGmAddr}
@@ -446,6 +460,7 @@ NEXT_PUBLIC_USDC_VAULT_ADDRESS=${usdcVaultAddr}
 NEXT_PUBLIC_EURC_VAULT_ADDRESS=${eurcVaultAddr}
 NEXT_PUBLIC_NEXIO_SWAP_ADDRESS=${nexioSwapAddr}
 NEXT_PUBLIC_ADDRESS_BOOK_ADDRESS=${addressBookAddr}
+NEXT_PUBLIC_SCHEDULER_ADDRESS=${schedulerAddr}
 
 # .env.hardhat (Hardhat CLI deployments ONLY — never loaded into Next.js server memory)
 PRIVATE_KEY=0xYOUR_64_HEX_DEPLOYER_PRIVATE_KEY`;
@@ -720,8 +735,8 @@ npm run dev`;
                 <span className="font-bold">30D · 90D · 180D</span>
               </div>
               <div className="flex items-center justify-between px-2 font-mono text-[11px]">
-                <span className={subtleTextClass}>LP Skew Cap</span>
-                <span className="font-bold">±{(LP_MAX_SKEW_BPS / 100).toFixed(1)}%</span>
+                <span className={subtleTextClass}>Payroll Engine</span>
+                <span className="font-bold">50 rec / auto</span>
               </div>
             </div>
           </div>
@@ -876,6 +891,9 @@ npm run dev`;
                         ["npm run build", "Compile optimized Next.js production bundle & static spec routes"],
                         ["npm start", "Serve production Next.js build"],
                         ["npm run compile", "Compile Solidity contracts with Hardhat (0.8.24, optimizer 200 runs)"],
+                        ["npm run test:contracts", "Run Hardhat security, calendar math, and payroll contract tests"],
+                        ["npm run deploy:scheduler", "Deploy & verify NexioScheduler.sol on Arc Mainnet (5042)"],
+                        ["npm run keeper:once", "Run a single manual keeper pass for due on-chain schedules"],
                         ["npm run deploy:mainnet", "Execute verified Arc Mainnet deployment script (scripts/deploy_mainnet.ts)"],
                       ].map(([cmd, desc]) => (
                         <tr key={cmd} className={tableRowClass}>
@@ -1120,17 +1138,17 @@ if (owns) {
             </div>
           )}
 
-          {/* CHAPTER 06: AUTOMATED VAULTS, EXACT NLP & LP SKEW GUARD */}
+          {/* CHAPTER 06: AUTOMATED VAULTS, EXACT NLP & SCHEDULED PAYMENTS */}
           {chapter === "vaults" && (
             <div id="vaults" className="space-y-6">
               <section className={`${cardClass} space-y-5`}>
                 <div>
                   <div className={`text-[10px] font-black uppercase tracking-widest ${subtleTextClass}`}>
-                    Automated Yield Vaults &amp; Protected Liquidity
+                    Automated Yield Vaults &amp; On-Chain Scheduled Payroll
                   </div>
                   <h3 className="mt-1 text-xl font-black tracking-tight">
-                    Exact <InlineCode>10.00 NLP / $100 / 24h</InlineCode> Engine, On-Chain{" "}
-                    <InlineCode>claimNLP()</InlineCode> &amp; ±5% LP Skew Guard
+                    Exact <InlineCode>10.00 NLP / $100 / 24h</InlineCode> Vaults &amp;{" "}
+                    <InlineCode>NexioScheduler.sol</InlineCode> Automated Payments
                   </h3>
                 </div>
 
@@ -1141,9 +1159,9 @@ if (owns) {
                 />
 
                 <MotionGraphicFrame
-                  src={DOCS_MOTION_SVGS.liquidity}
-                  alt="USDC/EURC Liquidity Pool and 5 percent Reserve-Skew Guard"
-                  caption="V2 Liquidity Guard: compares pool reserve ratio against pure two-sided live market spot, locking addLiquidity above ±5.00% (500 bps) while keeping removeLiquidity open."
+                  src={DOCS_MOTION_SVGS.scheduler}
+                  alt="Nexio Automated Scheduled Payment and Payroll Execution Pipeline"
+                  caption="NexioScheduler.sol: schedule single or multi-employee payroll in advance (e.g., on the 20th for the 1st of every month) with exact Gregorian monthly calendar math and automated Vercel Schedule keeper execution."
                 />
 
                 <div className="grid gap-4 md:grid-cols-3 text-xs leading-relaxed">
@@ -1168,24 +1186,21 @@ if (owns) {
                   <div className={`${subCardClass} space-y-2`}>
                     <div className="text-sm font-black">7D / 30D On-Chain Net Worth Analytics</div>
                     <p className={mutedTextClass}>
-                      <InlineCode>lib/portfolio-analytics.ts</InlineCode> reconstructs daily UTC end-of-day snapshots backward from verified Wallet, Vault, and LP balances using{" "}
+                      <InlineCode>lib/portfolio-analytics.ts</InlineCode> reconstructs daily UTC end-of-day snapshots backward from verified Wallet and Vault balances using{" "}
                       <InlineCode>eth_getLogs</InlineCode> (<InlineCode>Previous = Current - NetTransfers(day)</InlineCode>).
                     </p>
                     <p className={mutedTextClass}>
-                      Internal Vault stakes/withdrawals and LP moves shift funds between buckets while keeping Total Net Worth strictly invariant; EURC balances are valued against exact live spot with zero synthetic or random points.
+                      Internal Vault stakes and withdrawals shift funds between Wallet and Vault buckets while keeping Total Net Worth strictly invariant; EURC balances are valued against exact live spot with zero synthetic or random points.
                     </p>
                   </div>
 
                   <div className={`${subCardClass} space-y-2`}>
-                    <div className="text-sm font-black">±5.00% (500 bps) Liquidity Skew &amp; Spot Freshness Guard</div>
+                    <div className="text-sm font-black">Automated Scheduled Payroll &amp; Keeper Execution</div>
                     <p className={mutedTextClass}>
-                      Before <InlineCode>addLiquidity</InlineCode> on <InlineCode>{v2RouterAddr}</InlineCode>, Nexio compares the V2{" "}
-                      <InlineCode>reserveUsdc / reserveEurc</InlineCode> ratio symmetrically against a fresh (
-                      <InlineCode>&lt;= 45s</InlineCode>) two-sided 1-EURC live market spot quote.
+                      <InlineCode>NexioScheduler.sol</InlineCode> is an immutable, ownerless contract supporting <strong>1–50 recipients</strong> per schedule across USDC, EURC, or any standard ERC-20 token, with <strong>Pre-Funded Escrow</strong> (100% instant cancel refund) or <strong>Treasury Allowance</strong> pull.
                     </p>
                     <p className={mutedTextClass}>
-                      Deposits are hard-locked whenever divergence exceeds <InlineCode>{LP_MAX_SKEW_BPS} bps</InlineCode> (5.00%) or when live market spot is unavailable/stale.{" "}
-                      <InlineCode>removeLiquidity</InlineCode> remains unconditionally open at all times.
+                      Monthly schedules use exact Gregorian calendar arithmetic (no 30-day drift: 1st of month stays the 1st across 28/29/30/31-day months). A private Vercel Schedule keeper (<InlineCode>*/15 * * * *</InlineCode>) calls <InlineCode>executeSchedule()</InlineCode> automatically once <InlineCode>block.timestamp &gt;= nextExecutionTime</InlineCode>.
                     </p>
                   </div>
                 </div>
@@ -1202,9 +1217,11 @@ if (owns) {
                     Consecutive Streak Protocol &amp; Multi-Recipient Settlement
                   </div>
                   <h3 className="mt-1 text-xl font-black tracking-tight">
-                    3 Consecutive Daily GM Tiers (<InlineCode>30D</InlineCode> · <InlineCode>90D</InlineCode> ·{" "}
-                    <InlineCode>180D VIP</InlineCode>) &amp; Batch Settlement
+                    Daily GM Protocol — Full Rules, 48-Hour Streak Window &amp; 3 Unlockable Tiers
                   </h3>
+                  <p className={`mt-1.5 text-sm leading-relaxed ${mutedTextClass}`}>
+                    The Daily GM screen intentionally displays only your live gauge, check-in button, and compact tier metrics. Every protocol rule, consecutive reset condition, swap fee discount, and batch limit is documented in full below.
+                  </p>
                 </div>
 
                 <MotionGraphicFrame
@@ -1213,11 +1230,44 @@ if (owns) {
                   caption="DailyGM (0x1A85…4c54): 24-hour check-in cooldown + strict 48-hour consecutive window progressing from 0–29D Unranked into 30D Tier 1, 90D Tier 2, and 180D Tier 3 VIP."
                 />
 
-                <MotionGraphicFrame
-                  src={DOCS_MOTION_SVGS.batch}
-                  alt="Dashboard Send and Multi-Recipient Batch Settlement"
-                  caption="Multi-recipient Batch Send: 0.005 USDC gas buffer, Multicall3 read-only .nex resolution, and EIP-5792 wallet_sendCalls with sequential prepareAndSendTx fallback."
-                />
+                {/* Detailed Daily GM Mechanics Cards (Moved from Daily GM UI for clean UX) */}
+                <div className="grid gap-4 md:grid-cols-3 text-xs leading-relaxed">
+                  <div className={`${subCardClass} space-y-2`}>
+                    <div className="text-sm font-black">1. 24h Cooldown &amp; 48h Window</div>
+                    <p className={mutedTextClass}>
+                      Check in once every <strong>24 hours</strong> on Arc Mainnet via{" "}
+                      <InlineCode>DailyGM.checkIn()</InlineCode>. Once 24 hours pass since your last check-in, your next check-in unlocks for a <strong>24-hour window</strong> (between hour 24 and hour 48).
+                    </p>
+                    <p className={mutedTextClass}>
+                      <strong>Reset Rule:</strong> If more than <strong>48 hours</strong> elapse without checking in,{" "}
+                      <InlineCode>getEffectiveStreak(wallet)</InlineCode> drops immediately to <InlineCode>0</InlineCode> and your next check-in restarts at Day <InlineCode>1</InlineCode>. A warning banner automatically appears when under 12 hours remain.
+                    </p>
+                  </div>
+
+                  <div className={`${subCardClass} space-y-2`}>
+                    <div className="text-sm font-black">2. Automatic Swap Fee Discounts</div>
+                    <p className={mutedTextClass}>
+                      Every wallet starts at <strong>Unranked (0–29 Days)</strong> with a standard{" "}
+                      <strong>20 bps (0.20%)</strong> protocol swap fee and a <strong>5-recipient</strong> Batch Send limit.
+                    </p>
+                    <p className={mutedTextClass}>
+                      Unlocking consecutive milestones automatically lowers your server-verified swap fee across{" "}
+                      <InlineCode>/api/achswap/quote</InlineCode> and <InlineCode>/api/achswap/swap</InlineCode>:{" "}
+                      <strong>10 bps</strong> at 30D (50% off), <strong>5 bps</strong> at 90D (75% off), and{" "}
+                      <strong>0 bps</strong> at 180D VIP (100% protocol fee waiver).
+                    </p>
+                  </div>
+
+                  <div className={`${subCardClass} space-y-2`}>
+                    <div className="text-sm font-black">3. Batch Limits &amp; VIP Status</div>
+                    <p className={mutedTextClass}>
+                      Higher streaks unlock expanded treasury throughput: <strong>Tier 1 (30D)</strong> raises Batch Send to 20 recipients with <em>Verified Active Sender</em> status; <strong>Tier 2 (90D)</strong> unlocks 50 recipients and <em>Priority Vault &amp; Schedule telemetry</em>.
+                    </p>
+                    <p className={mutedTextClass}>
+                      <strong>Tier 3 VIP (180D+)</strong> grants <strong>Unlimited Batch Transfers</strong>, <strong>0 bps swap fees</strong>, and full VIP status across Swap, Send, Receive, and Schedule Payment — reflected live on your Nexio Pass card.
+                    </p>
+                  </div>
+                </div>
 
                 <div className={tableWrapClass}>
                   <table className="w-full min-w-[660px] text-left text-xs">
@@ -1253,13 +1303,18 @@ if (owns) {
                   </table>
                 </div>
 
+                <MotionGraphicFrame
+                  src={DOCS_MOTION_SVGS.batch}
+                  alt="Dashboard Send and Multi-Recipient Batch Settlement"
+                  caption="Multi-recipient Batch Send: 0.005 USDC gas buffer, Multicall3 read-only .nex resolution, and EIP-5792 wallet_sendCalls with sequential prepareAndSendTx fallback."
+                />
+
                 <div className="rounded-2xl border border-sky-300 bg-sky-50 p-4 text-xs leading-relaxed text-slate-900 dark:border-cyan-400/30 dark:bg-cyan-500/10 dark:text-cyan-50">
-                  <strong>48-Hour Consecutive Reset &amp; Batch Execution Rule:</strong>{" "}
-                  <InlineCode>DailyGM.sol</InlineCode> (<InlineCode>{dailyGmAddr}</InlineCode>) requires{" "}
-                  <InlineCode>block.timestamp &gt;= lastCheckIn + 24 hours</InlineCode> and enforces a{" "}
-                  <strong>48-hour consecutive window</strong>: if <InlineCode>block.timestamp &gt; lastCheckIn + 48 hours</InlineCode>,{" "}
-                  <InlineCode>streak</InlineCode> resets to <InlineCode>1</InlineCode> on next check-in and{" "}
-                  <InlineCode>getEffectiveStreak(wallet)</InlineCode> returns <InlineCode>0</InlineCode> immediately.{" "}
+                  <strong>On-Chain Contract Verification (<InlineCode>DailyGM.sol</InlineCode>):</strong>{" "}
+                  Contract <InlineCode>{dailyGmAddr}</InlineCode> verifies{" "}
+                  <InlineCode>block.timestamp &gt;= lastCheckIn + 24 hours</InlineCode> on every{" "}
+                  <InlineCode>checkIn()</InlineCode> and enforces the strict 48-hour consecutive window via{" "}
+                  <InlineCode>getEffectiveStreak(wallet)</InlineCode> and <InlineCode>getStreakWindow(wallet)</InlineCode>.{" "}
                   <InlineCode>Multicall3</InlineCode> (<InlineCode>{MULTICALL3_CANONICAL_ADDRESS}</InlineCode>) is used{" "}
                   <strong>strictly for batched reads</strong>; multi-recipient transfer <strong>writes</strong> execute via EIP-5792{" "}
                   <InlineCode>wallet_sendCalls</InlineCode> with sequential <InlineCode>prepareAndSendTx</InlineCode> fallback.
@@ -1310,17 +1365,21 @@ if (owns) {
                             </td>
                             <td className="px-4 py-3 font-mono text-[11px]">{c.decimals}</td>
                             <td className="px-4 py-3 font-mono text-[11px]">
-                              <div className="flex items-center gap-2">
-                                <a
-                                  href={`${NETWORK_SPEC.explorerUrl}/address/${c.address}`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className={linkClass}
-                                >
-                                  {c.address}
-                                </a>
-                                <CopyTextButton value={c.address} label="Copy" compact />
-                              </div>
+                              {/^0x[0-9a-fA-F]{40}$/.test(c.address) ? (
+                                <div className="flex items-center gap-2">
+                                  <a
+                                    href={`${NETWORK_SPEC.explorerUrl}/address/${c.address}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className={linkClass}
+                                  >
+                                    {c.address}
+                                  </a>
+                                  <CopyTextButton value={c.address} label="Copy" compact />
+                                </div>
+                              ) : (
+                                <span className={subtleTextClass}>{c.address}</span>
+                              )}
                             </td>
                             <td className="px-4 py-3 font-mono text-[11px]">
                               {c.deploymentTx ? (
@@ -1407,8 +1466,7 @@ if (owns) {
                   <p className={`mt-1.5 text-sm ${mutedTextClass}`}>
                     Enforced across browser transaction preparation, Next.js server proxy routes, and deployed Arc Mainnet contracts: max swap impact{" "}
                     <InlineCode>{SWAP_MAX_PRICE_IMPACT_BPS} bps</InlineCode> (5%), max spot value-loss{" "}
-                    <InlineCode>{SWAP_MAX_VALUE_LOSS_BPS} bps</InlineCode> (20%), max LP skew{" "}
-                    <InlineCode>{LP_MAX_SKEW_BPS} bps</InlineCode> (5%), and{" "}
+                    <InlineCode>{SWAP_MAX_VALUE_LOSS_BPS} bps</InlineCode> (20%), strict on-chain scheduler time-locks, and{" "}
                     <InlineCode>{NETWORK_SPEC.gasBufferUsdc} USDC</InlineCode> native gas reserve.
                   </p>
                 </div>
